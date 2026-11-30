@@ -1,29 +1,20 @@
 include_guard(GLOBAL)
 
 set(MULTIPERS_TRACKED_MPFREE_LOG_PATCH_FILE "${MULTIPERS_EXT_PATCH_DIR}/mpfree_runtime_logs.patch")
+set(MULTIPERS_TRACKED_MPFREE_FEATURES_PATCH_FILE "${MULTIPERS_EXT_PATCH_DIR}/mpfree_features.patch")
 set(MULTIPERS_TRACKED_MUPHASA_LOG_PATCH_FILE "${MULTIPERS_EXT_PATCH_DIR}/muphasa_runtime_logs.patch")
 set(MULTIPERS_TRACKED_FUNCTION_DELAUNAY_LOG_PATCH_FILE "${MULTIPERS_EXT_PATCH_DIR}/function_delaunay_runtime_logs.patch")
 set(MULTIPERS_TRACKED_MULTI_CRITICAL_LOG_PATCH_FILE "${MULTIPERS_EXT_PATCH_DIR}/multi_critical_runtime_logs.patch")
 set(MULTIPERS_TRACKED_MULTI_CRITICAL_FEATURES_PATCH_FILE "${MULTIPERS_EXT_PATCH_DIR}/multi_critical_features.patch")
 set(MULTIPERS_TRACKED_DEG_RIPS_OPTIMIZATION_PATCH_FILE "${MULTIPERS_EXT_PATCH_DIR}/deg_rips_edge_copy_reducer.patch")
-
-set(_multipers_patch_overlay_needed OFF)
-foreach(_feature
-    MULTIPERS_FEATURE_MPFREE
-    MULTIPERS_FEATURE_MUPHASA
-    MULTIPERS_FEATURE_FUNCTION_DELAUNAY
-    MULTIPERS_FEATURE_MULTI_CRITICAL
-    MULTIPERS_FEATURE_DEG_RIPS
-)
-  if(${_feature})
-    set(_multipers_patch_overlay_needed ON)
-  endif()
-endforeach()
-if(_multipers_patch_overlay_needed)
-  find_program(MULTIPERS_PATCH_EXECUTABLE patch REQUIRED)
-endif()
+set(MULTIPERS_TRACKED_2PAC_HOMOLOGY_PATCH_FILE "${MULTIPERS_EXT_PATCH_DIR}/twopac_ordinary_homology.patch")
 
 function(multipers_add_generated_patch_file target_name library_name output_path output_var)
+  cmake_parse_arguments(PARSE_ARGV 4 PATCH "" "SOURCE_ROOT" "")
+  set(_source_root_args "")
+  if(DEFINED PATCH_SOURCE_ROOT)
+    list(APPEND _source_root_args --source-root "${PATCH_SOURCE_ROOT}")
+  endif()
   get_filename_component(_patch_dir "${output_path}" DIRECTORY)
   add_custom_command(
     OUTPUT "${output_path}"
@@ -34,9 +25,10 @@ function(multipers_add_generated_patch_file target_name library_name output_path
       "${library_name}"
       --output
       "${output_path}"
+      ${_source_root_args}
     DEPENDS
       "${MULTIPERS_EXT_PATCH_GENERATOR}"
-      ${ARGN}
+      ${PATCH_UNPARSED_ARGUMENTS}
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     VERBATIM
   )
@@ -79,6 +71,11 @@ function(multipers_add_optional_generated_patch enabled_var target_name library_
 endfunction()
 
 function(multipers_add_refresh_patch_target target_name library_name output_path)
+  cmake_parse_arguments(PARSE_ARGV 3 PATCH "" "SOURCE_ROOT" "")
+  set(_source_root_args "")
+  if(DEFINED PATCH_SOURCE_ROOT)
+    list(APPEND _source_root_args --source-root "${PATCH_SOURCE_ROOT}")
+  endif()
   get_filename_component(_patch_dir "${output_path}" DIRECTORY)
   add_custom_target(
     ${target_name}
@@ -89,25 +86,34 @@ function(multipers_add_refresh_patch_target target_name library_name output_path
       "${library_name}"
       --output
       "${output_path}"
+      ${_source_root_args}
     BYPRODUCTS "${output_path}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     VERBATIM
   )
 endfunction()
 
+# Only effectively enabled overlays (2PAC included) apply patches, so only they require `patch`.
 function(multipers_add_generated_patch_overlay target_name library_name patch_paths library_relative_root overlay_root_var)
+  find_program(MULTIPERS_PATCH_EXECUTABLE patch REQUIRED)
+  cmake_parse_arguments(PARSE_ARGV 5 OVERLAY "" "SOURCE_ROOT" "BYPRODUCTS")
+  if(NOT DEFINED OVERLAY_SOURCE_ROOT)
+    set(OVERLAY_SOURCE_ROOT "${CMAKE_SOURCE_DIR}/${library_relative_root}")
+  endif()
   set(_overlay_root "${CMAKE_BINARY_DIR}/patched_ext/${library_name}")
   set(_stamp_file "${_overlay_root}/${library_name}_runtime_logs.stamp")
   set(_depfile "${_stamp_file}.d")
   string(REPLACE ";" "::" _patch_paths_joined "${patch_paths}")
   add_custom_command(
     OUTPUT "${_stamp_file}"
+    BYPRODUCTS ${OVERLAY_BYPRODUCTS}
     COMMAND "${CMAKE_COMMAND}"
       "-DREPO_ROOT=${CMAKE_SOURCE_DIR}"
       "-DOVERLAY_ROOT=${_overlay_root}"
       "-DLIBRARY_NAME=${library_name}"
       "-DLIBRARY_RELATIVE_ROOT=${library_relative_root}"
-      "-DSUBDIRS=${ARGN}"
+      "-DLIBRARY_SOURCE_ROOT=${OVERLAY_SOURCE_ROOT}"
+      "-DSUBDIRS=${OVERLAY_UNPARSED_ARGUMENTS}"
       "-DPATCH_FILES=${_patch_paths_joined}"
       "-DPATCH_EXECUTABLE=${MULTIPERS_PATCH_EXECUTABLE}"
       "-DSTAMP_FILE=${_stamp_file}"
@@ -157,6 +163,15 @@ multipers_add_optional_generated_patch(
   MULTIPERS_MPFREE_LOG_PATCH_FILE
   "${MULTIPERS_TRACKED_MPFREE_LOG_PATCH_FILE}"
   "${CMAKE_SOURCE_DIR}/ext/mpfree/include/mpfree/global.h"
+)
+multipers_add_optional_generated_patch(
+  MULTIPERS_FEATURE_MPFREE
+  multipers_generate_mpfree_features_patch
+  mpfree_features
+  mpfree_features.patch
+  MULTIPERS_MPFREE_FEATURES_PATCH_FILE
+  "${MULTIPERS_TRACKED_MPFREE_FEATURES_PATCH_FILE}"
+  "${CMAKE_SOURCE_DIR}/ext/mpfree/mpp_utils_mod/include/mpp_utils/Graded_matrix.h"
 )
 multipers_add_optional_generated_patch(
   MULTIPERS_FEATURE_MUPHASA
@@ -209,32 +224,52 @@ multipers_add_optional_generated_patch(
   "${MULTIPERS_TRACKED_DEG_RIPS_OPTIMIZATION_PATCH_FILE}"
   "${CMAKE_SOURCE_DIR}/ext/deg_rips/include/deg_rips/Edge_domination_checker.h"
 )
+multipers_add_optional_generated_patch(
+  MULTIPERS_FEATURE_2PAC
+  multipers_generate_2pac_homology_patch
+  2pac
+  twopac_ordinary_homology.patch
+  MULTIPERS_2PAC_HOMOLOGY_PATCH_FILE
+  "${MULTIPERS_TRACKED_2PAC_HOMOLOGY_PATCH_FILE}"
+  "${MULTIPERS_2PAC_SOURCE_DIR}/Cone.hpp"
+  "${MULTIPERS_2PAC_SOURCE_DIR}/Cone.cpp"
+  SOURCE_ROOT "${MULTIPERS_2PAC_SOURCE_DIR}"
+)
 
 multipers_add_refresh_patch_target(multipers_refresh_mpfree_log_patch mpfree "${MULTIPERS_TRACKED_MPFREE_LOG_PATCH_FILE}")
+multipers_add_refresh_patch_target(multipers_refresh_mpfree_features_patch mpfree_features "${MULTIPERS_TRACKED_MPFREE_FEATURES_PATCH_FILE}")
 multipers_add_refresh_patch_target(multipers_refresh_muphasa_log_patch muphasa "${MULTIPERS_TRACKED_MUPHASA_LOG_PATCH_FILE}")
 multipers_add_refresh_patch_target(multipers_refresh_function_delaunay_log_patch function_delaunay "${MULTIPERS_TRACKED_FUNCTION_DELAUNAY_LOG_PATCH_FILE}")
 multipers_add_refresh_patch_target(multipers_refresh_multi_critical_log_patch multi_critical_logs "${MULTIPERS_TRACKED_MULTI_CRITICAL_LOG_PATCH_FILE}")
 multipers_add_refresh_patch_target(multipers_refresh_multi_critical_features_patch multi_critical_features "${MULTIPERS_TRACKED_MULTI_CRITICAL_FEATURES_PATCH_FILE}")
 multipers_add_refresh_patch_target(multipers_refresh_deg_rips_optimization_patch deg_rips "${MULTIPERS_TRACKED_DEG_RIPS_OPTIMIZATION_PATCH_FILE}")
+multipers_add_refresh_patch_target(multipers_refresh_2pac_homology_patch 2pac
+  "${MULTIPERS_TRACKED_2PAC_HOMOLOGY_PATCH_FILE}"
+  SOURCE_ROOT "${MULTIPERS_2PAC_SOURCE_DIR}"
+)
 
 add_custom_target(multipers_generate_ext_patches)
 add_custom_target(
   multipers_check_ext_patches
   COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MPFREE_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_MPFREE_LOG_PATCH_FILE}"
+  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MPFREE_FEATURES_PATCH_FILE}" "${MULTIPERS_TRACKED_MPFREE_FEATURES_PATCH_FILE}"
   COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MUPHASA_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_MUPHASA_LOG_PATCH_FILE}"
   COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_FUNCTION_DELAUNAY_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_FUNCTION_DELAUNAY_LOG_PATCH_FILE}"
   COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MULTI_CRITICAL_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_MULTI_CRITICAL_LOG_PATCH_FILE}"
   COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MULTI_CRITICAL_FEATURES_PATCH_FILE}" "${MULTIPERS_TRACKED_MULTI_CRITICAL_FEATURES_PATCH_FILE}"
   COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_DEG_RIPS_OPTIMIZATION_PATCH_FILE}" "${MULTIPERS_TRACKED_DEG_RIPS_OPTIMIZATION_PATCH_FILE}"
+  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_2PAC_HOMOLOGY_PATCH_FILE}" "${MULTIPERS_TRACKED_2PAC_HOMOLOGY_PATCH_FILE}"
   VERBATIM
 )
 set(_multipers_patch_targets
   multipers_generate_mpfree_log_patch
+  multipers_generate_mpfree_features_patch
   multipers_generate_muphasa_log_patch
   multipers_generate_function_delaunay_log_patch
   multipers_generate_multi_critical_log_patch
   multipers_generate_multi_critical_features_patch
   multipers_generate_deg_rips_optimization_patch
+  multipers_generate_2pac_homology_patch
 )
 add_dependencies(multipers_generate_ext_patches ${_multipers_patch_targets})
 add_dependencies(multipers_check_ext_patches ${_multipers_patch_targets})
@@ -242,8 +277,8 @@ add_dependencies(multipers_check_ext_patches ${_multipers_patch_targets})
 set(_multi_critical_patches "${MULTIPERS_MULTI_CRITICAL_LOG_PATCH_FILE}" "${MULTIPERS_MULTI_CRITICAL_FEATURES_PATCH_FILE}")
 multipers_add_optional_patch_overlay(
   MULTIPERS_FEATURE_MPFREE multipers_mpfree_log_overlay mpfree
-  "${MULTIPERS_MPFREE_LOG_PATCH_FILE}" ext/mpfree MULTIPERS_MPFREE_PATCH_OVERLAY_ROOT
-  include
+  "${MULTIPERS_MPFREE_LOG_PATCH_FILE};${MULTIPERS_MPFREE_FEATURES_PATCH_FILE}" ext/mpfree MULTIPERS_MPFREE_PATCH_OVERLAY_ROOT
+  include mpp_utils_mod/include
 )
 multipers_add_optional_patch_overlay(
   MULTIPERS_FEATURE_MUPHASA multipers_muphasa_log_overlay muphasa
@@ -264,4 +299,9 @@ multipers_add_optional_patch_overlay(
   MULTIPERS_FEATURE_DEG_RIPS multipers_deg_rips_optimization_overlay deg_rips
   "${MULTIPERS_DEG_RIPS_OPTIMIZATION_PATCH_FILE}" ext/deg_rips MULTIPERS_DEG_RIPS_PATCH_OVERLAY_ROOT
   include
+)
+multipers_add_optional_patch_overlay(
+  MULTIPERS_FEATURE_2PAC multipers_2pac_homology_overlay 2pac
+  "${MULTIPERS_2PAC_HOMOLOGY_PATCH_FILE}" ext/2pac MULTIPERS_2PAC_PATCH_OVERLAY_ROOT
+  SOURCE_ROOT "${MULTIPERS_2PAC_SOURCE_DIR}"
 )

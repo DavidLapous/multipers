@@ -450,6 +450,37 @@
  	for(int i=0;i<result.size();i++) {
 --- a/ext/multi_critical/mpp_utils_mod/include/mpp_utils/Graded_matrix.h
 +++ b/ext/multi_critical/mpp_utils_mod/include/mpp_utils/Graded_matrix.h
+@@ -89,7 +89,7 @@
+ 
+ 	typedef phat::index index;
+ 
+-	index number_of_parameters;
++	index number_of_parameters = 0;
+ 
+ 	/*
+ 	 * The following values are only used in mpfree and require
+@@ -99,17 +99,17 @@
+ 	 */
+ 	std::vector<Coordinate> x_vals,y_vals;
+ 
+-	index num_grades_x;
+-	index num_grades_y;
++	index num_grades_x = 0;
++	index num_grades_y = 0;
+ 	// end of mpfree-specific values
+ 	
+-	index num_rows;
++	index num_rows = 0;
+     
+ 	std::vector<Grade> grades;
+ 
+ 	std::vector<Grade> row_grades;
+ 
+-	bool grade_indices_assigned;
++	bool grade_indices_assigned = false;
+ 
+ 	/*
+ 	  Graded_matrix() {}
 @@ -538,10 +538,7 @@
  	    GradedMatrix& M1=*it1;
  	    GradedMatrix& M2=*it2;
@@ -462,7 +493,22 @@
  	    //std::cout << "Copied " << M1.num_rows << " grades" << std::endl;
  	    it1++;
  	    it2++;
-@@ -685,10 +682,7 @@
+@@ -635,6 +632,14 @@
+ 
+ 	//std::cout << "Assgin grade indices with " << n1 << ", " << n2 << " columns" << std::endl;
+ 	if(n1==0 && n2==0) {
++	    M1.x_vals.clear();
++	    M1.y_vals.clear();
++	    M2.x_vals.clear();
++	    M2.y_vals.clear();
++	    M1.num_grades_x = M1.num_grades_y = 0;
++	    M2.num_grades_x = M2.num_grades_y = 0;
++	    M1.row_grades.clear();
++	    M1.grade_indices_assigned = M2.grade_indices_assigned = true;
+ 	    return;
+ 	}
+     
+@@ -685,10 +690,7 @@
  	    M2.grades[i].index_at[0]=val_to_index_x[M2.grades[i].at[0]];
  	    M2.grades[i].index_at[1]=val_to_index_y[M2.grades[i].at[1]];
  	}

@@ -138,15 +138,76 @@ def _patch_muphasa_priority_queue_guards(text: str, rel_path: Path) -> str:
         if stripped.startswith(("//", "/*", "*")):
             out.append(line)
             continue
-        out.append(line.replace("while(v == grades.top()){", "while(!grades.empty() && v == grades.top()){"))
+        out.append(
+            line.replace(
+                "while(v == grades.top()){",
+                "while(!grades.empty() && v == grades.top()){",
+            )
+        )
     return "".join(out)
+
+
+def _patch_muphasa_bigraded_homology(text: str, rel_path: Path) -> str:
+    if rel_path.name != "main.cpp":
+        return text
+
+    start = text.index("Matrix computeKernel_2p(")
+    stop = text.index("\n/* Presentations */", start)
+    kernel = _replace_once(
+        text[start:stop],
+        "        Syz.push_back(std::vector<signature_t>());\n",
+        """        Syz.push_back(std::vector<signature_t>());
+        if(columns[i].get_pivot_index() == -1){
+            syzygies.push_back(std::move(columns[i].syzygy));
+            Syz[i].push_back(signature_t(columns[i].grade, syzygies.size()-1));
+        }
+""",
+        rel_path,
+    )
+    text = text[:start] + kernel + text[stop:]
+
+    start = text.index(
+        "std::pair<Matrix, hash_map<size_t, grade_t>> compute_presentation_2p("
+    )
+    presentation = _replace_once(
+        text[start:],
+        """    hash_map<size_t, size_t> index_map_low, index_map_high;
+    for(size_t i=0; i<generating_set_kernel.size(); i++){
+        generating_set_kernel[i].signature_index = i;
+        index_map_high[generating_set_kernel[i].grade.back()] = i;
+        if(index_map_low.find(generating_set_kernel[i].grade.back()) == index_map_low.end()){
+            index_map_low[generating_set_kernel[i].grade.back()] = i;
+        }
+    }
+""",
+        """    for(size_t i=0; i<generating_set_kernel.size(); i++){
+        generating_set_kernel[i].signature_index = i;
+    }
+""",
+        rel_path,
+    )
+    presentation = _replace_once(
+        presentation,
+        "        for( size_t i=0; i<=index_map_high[v.back()]; i++ ){\n",
+        """        const auto active_kernel_count = std::upper_bound(
+            generating_set_kernel.begin(), generating_set_kernel.end(), v.back(),
+            [](const auto grade, const auto& generator) {
+                return grade < generator.grade.back();
+            }) - generating_set_kernel.begin();
+        for( size_t i=0; i<static_cast<size_t>(active_kernel_count); i++ ){
+""",
+        rel_path,
+    )
+    return text[:start] + presentation
 
 
 def _ensure_function_delaunay_log_include(text: str, rel_path: Path) -> str:
     include = "#include <function_delaunay/log_utils.h>"
     if rel_path.name == "log_utils.h" or include in text:
         return text
-    return _replace_once(text, "#pragma once\n", f"#pragma once\n\n{include}\n", rel_path)
+    return _replace_once(
+        text, "#pragma once\n", f"#pragma once\n\n{include}\n", rel_path
+    )
 
 
 def _ensure_muphasa_log_include(text: str, rel_path: Path) -> str:
@@ -161,11 +222,21 @@ def _ensure_muphasa_log_include(text: str, rel_path: Path) -> str:
         return text[:insert_at] + "\n" + include + "\n" + text[insert_at:]
     include_anchor = '#include "landscapes.h"\n'
     if include_anchor in text:
-        return _replace_once(text, include_anchor, include_anchor + include + "\n", rel_path)
+        return _replace_once(
+            text, include_anchor, include_anchor + include + "\n", rel_path
+        )
     return include + "\n" + text
 
 
-def _patch_verbose_runtime_flag(text: str, rel_path: Path, *, ns: str, bit: str, default: str = "false", decls_before: str = "") -> str:
+def _patch_verbose_runtime_flag(
+    text: str,
+    rel_path: Path,
+    *,
+    ns: str,
+    bit: str,
+    default: str = "false",
+    decls_before: str = "",
+) -> str:
     """Replace `bool verbose = <default>;` with `runtime_flag<bit> verbose;` in namespace <ns>."""
     return _replace_once(
         text,
@@ -194,7 +265,9 @@ namespace {ns} {{
     )
 
 
-def _patch_multi_chunk_basic(text: str, rel_path: Path, *, bit: str, default: str) -> str:
+def _patch_multi_chunk_basic(
+    text: str, rel_path: Path, *, bit: str, default: str
+) -> str:
     return _replace_once(
         text,
         rf"""#include<mpp_utils/basic.h>
@@ -372,7 +445,9 @@ def _patch_multi_critical_free_resolution(text: str, rel_path: Path) -> str:
         count=1,
     )
     if count != 1:
-        raise ValueError(f"Expected get_path_of_relations snippet not found in {rel_path.as_posix()}")
+        raise ValueError(
+            f"Expected get_path_of_relations snippet not found in {rel_path.as_posix()}"
+        )
     text = _replace_once(
         text,
         r"""		int width=1;
@@ -820,7 +895,36 @@ def _patch_multi_critical_free_resolution(text: str, rel_path: Path) -> str:
     )
 
 
+def _patch_mpfree_graded_matrix_initialization(text: str, rel_path: Path) -> str:
+    for field in ("number_of_parameters", "num_grades_x", "num_grades_y", "num_rows"):
+        text = _replace_once(
+            text, f"\tindex {field};", f"\tindex {field} = 0;", rel_path
+        )
+    text = _replace_once(
+        text,
+        "\tbool grade_indices_assigned;",
+        "\tbool grade_indices_assigned = false;",
+        rel_path,
+    )
+    return _replace_once(
+        text,
+        "\tif(n1==0 && n2==0) {\n\t    return;\n\t}",
+        "\tif(n1==0 && n2==0) {\n"
+        "\t    M1.x_vals.clear();\n"
+        "\t    M1.y_vals.clear();\n"
+        "\t    M2.x_vals.clear();\n"
+        "\t    M2.y_vals.clear();\n"
+        "\t    M1.num_grades_x = M1.num_grades_y = 0;\n"
+        "\t    M2.num_grades_x = M2.num_grades_y = 0;\n"
+        "\t    M1.row_grades.clear();\n"
+        "\t    M1.grade_indices_assigned = M2.grade_indices_assigned = true;\n"
+        "\t    return;\n\t}",
+        rel_path,
+    )
+
+
 def _patch_multi_critical_graded_matrix(text: str, rel_path: Path) -> str:
+    text = _patch_mpfree_graded_matrix_initialization(text, rel_path)
     text = _replace_once(
         text,
         r"""M1.row_grades.clear();
@@ -846,7 +950,9 @@ def _patch_multi_critical_graded_matrix(text: str, rel_path: Path) -> str:
 
 
 def _patch_multi_critical_pre_column_struct(text: str, rel_path: Path) -> str:
-    text = _replace_once(text, "#include<cstring>\n", "#include<cstring>\n#include<utility>\n", rel_path)
+    text = _replace_once(
+        text, "#include<cstring>\n", "#include<cstring>\n#include<utility>\n", rel_path
+    )
     text, count = re.subn(
         r"(\s*void get_boundary\(int i, int j,std::vector<index>& result\) \{\n)"
         r"\s*result=pre_columns\[i\]\[j\]\.boundary;\n"
@@ -856,7 +962,9 @@ def _patch_multi_critical_pre_column_struct(text: str, rel_path: Path) -> str:
         count=1,
     )
     if count != 1:
-        raise ValueError(f"Expected pre-column get_boundary snippet not found in {rel_path.as_posix()}")
+        raise ValueError(
+            f"Expected pre-column get_boundary snippet not found in {rel_path.as_posix()}"
+        )
     return _replace_once(
         text,
         r"""matrix.set_col(j,bd);
@@ -949,7 +1057,9 @@ def _patch_deg_rips_edge_copy_reducer(text: str, rel_path: Path) -> str:
     )
 
 
-def _build_explicit_targets(targets: dict[Path, Callable[[str, Path], str]]) -> dict[Path, str]:
+def _build_explicit_targets(
+    targets: dict[Path, Callable[[str, Path], str]],
+) -> dict[Path, str]:
     out: dict[Path, str] = {}
     for rel_path, patch_fn in sorted(targets.items()):
         original = (REPO_ROOT / rel_path).read_text()
@@ -971,14 +1081,20 @@ def _function_delaunay_targets() -> dict[Path, str]:
         if patched != original:
             patched = _ensure_function_delaunay_log_include(patched, rel)
             out[rel] = patched
-    out[Path("ext/function_delaunay/include/function_delaunay/log_utils.h")] = FUNCTION_DELAUNAY_LOG_UTILS
+    out[Path("ext/function_delaunay/include/function_delaunay/log_utils.h")] = (
+        FUNCTION_DELAUNAY_LOG_UTILS
+    )
     out.update(
         _build_explicit_targets(
             {
                 Path("ext/function_delaunay/mpfree_mod/include/mpfree/global.h"): (
-                    lambda text, rel: _patch_verbose_runtime_flag(text, rel, ns="mpfree", bit="function_delaunay")
+                    lambda text, rel: _patch_verbose_runtime_flag(
+                        text, rel, ns="mpfree", bit="function_delaunay"
+                    )
                 ),
-                Path("ext/function_delaunay/multi_chunk_mod/include/multi_chunk/basic.h"): (
+                Path(
+                    "ext/function_delaunay/multi_chunk_mod/include/multi_chunk/basic.h"
+                ): (
                     lambda text, rel: _patch_multi_chunk_basic(
                         text,
                         rel,
@@ -1002,6 +1118,7 @@ def _muphasa_targets() -> dict[Path, str]:
         original = path.read_text()
         patched = _replace_muphasa_streams_active(original)
         patched = _patch_muphasa_priority_queue_guards(patched, rel)
+        patched = _patch_muphasa_bigraded_homology(patched, rel)
         if patched != original:
             patched = _ensure_muphasa_log_include(patched, rel)
             out[rel] = patched
@@ -1013,8 +1130,20 @@ def _mpfree_targets() -> dict[Path, str]:
     return _build_explicit_targets(
         {
             Path("ext/mpfree/include/mpfree/global.h"): (
-                lambda text, rel: _patch_verbose_runtime_flag(text, rel, ns="mpfree", bit="mpfree")
+                lambda text, rel: _patch_verbose_runtime_flag(
+                    text, rel, ns="mpfree", bit="mpfree"
+                )
             ),
+        }
+    )
+
+
+def _mpfree_features_targets() -> dict[Path, str]:
+    return _build_explicit_targets(
+        {
+            Path(
+                "ext/mpfree/mpp_utils_mod/include/mpp_utils/Graded_matrix.h"
+            ): _patch_mpfree_graded_matrix_initialization,
         }
     )
 
@@ -1022,9 +1151,13 @@ def _mpfree_targets() -> dict[Path, str]:
 def _multi_critical_logs_targets() -> dict[Path, str]:
     return _build_explicit_targets(
         {
-            Path("ext/multi_critical/include/multi_critical/basic.h"): _patch_multi_critical_basic,
+            Path(
+                "ext/multi_critical/include/multi_critical/basic.h"
+            ): _patch_multi_critical_basic,
             Path("ext/multi_critical/mpfree_mod/include/mpfree/global.h"): (
-                lambda text, rel: _patch_verbose_runtime_flag(text, rel, ns="mpfree", bit="multi_critical")
+                lambda text, rel: _patch_verbose_runtime_flag(
+                    text, rel, ns="mpfree", bit="multi_critical"
+                )
             ),
             Path("ext/multi_critical/scc_mod/include/scc/basic.h"): (
                 lambda text, rel: _patch_scc_basic(text, rel, bit="multi_critical")
@@ -1036,22 +1169,84 @@ def _multi_critical_logs_targets() -> dict[Path, str]:
 def _multi_critical_features_targets() -> dict[Path, str]:
     return _build_explicit_targets(
         {
-            Path("ext/multi_critical/include/multi_critical/free_resolution.h"): _patch_multi_critical_free_resolution,
-            Path("ext/multi_critical/mpp_utils_mod/include/mpp_utils/Graded_matrix.h"): _patch_multi_critical_graded_matrix,
-            Path("ext/multi_critical/mpp_utils_mod/include/mpp_utils/create_graded_matrices_from_pre_column_struct.h"): _patch_multi_critical_pre_column_struct,
+            Path(
+                "ext/multi_critical/include/multi_critical/free_resolution.h"
+            ): _patch_multi_critical_free_resolution,
+            Path(
+                "ext/multi_critical/mpp_utils_mod/include/mpp_utils/Graded_matrix.h"
+            ): _patch_multi_critical_graded_matrix,
+            Path(
+                "ext/multi_critical/mpp_utils_mod/include/mpp_utils/create_graded_matrices_from_pre_column_struct.h"
+            ): _patch_multi_critical_pre_column_struct,
         }
     )
+
+
+def _patch_twopac_cone(text: str, rel_path: Path) -> str:
+    if rel_path.name == "Cone.hpp":
+        text = _replace_once(
+            text,
+            "Cone(std::shared_ptr<Complex> complex, bool coordinate);",
+            "Cone(std::shared_ptr<Complex> complex, bool coordinate, bool reduced_h0 = true);",
+            rel_path,
+        )
+        return _replace_once(
+            text,
+            "    const bool coordinate;\n",
+            "    const bool coordinate;\n    const bool reduced_h0;\n",
+            rel_path,
+        )
+    text = _replace_once(
+        text,
+        "Cone::Cone(std::shared_ptr<Complex> _complex, bool _coordinate):\n"
+        "    complex(std::move(_complex)),\n"
+        "    coordinate(_coordinate)\n",
+        "Cone::Cone(std::shared_ptr<Complex> _complex, bool _coordinate, bool _reduced_h0):\n"
+        "    complex(std::move(_complex)),\n"
+        "    coordinate(_coordinate),\n"
+        "    reduced_h0(_reduced_h0)\n",
+        rel_path,
+    )
+    return _replace_once(
+        text,
+        "    // For the first matrix, the cone comes from the augmentation map of reduced cohomology. The generator for that is placed at (-inf, -inf)\n"
+        "    // TODO: Actually, it should probably be the minimum grade of a point.\n"
+        "    if(!initialized) {\n"
+        "        previous = GradedMatrix::ones(M.column_grades, {{grade::max, grade::max}});\n",
+        "    // Reduced cohomology includes an augmentation; ordinary cohomology\n"
+        "    // starts with the zero map from degree -1.\n"
+        "    if(!initialized) {\n"
+        "        previous = reduced_h0\n"
+        "            ? GradedMatrix::ones(M.column_grades, {{grade::max, grade::max}})\n"
+        "            : GradedMatrix(M.column_grades, {});\n",
+        rel_path,
+    )
+
+
+def _twopac_targets(source_root: Path | None = None) -> dict[Path, str]:
+    root = REPO_ROOT / "ext" / "2pac" if source_root is None else source_root
+    out = {}
+    for name in ("Cone.cpp", "Cone.hpp"):
+        rel_path = Path("ext/2pac") / name
+        out[rel_path] = _patch_twopac_cone((root / name).read_text(), rel_path)
+    return out
 
 
 def _deg_rips_targets() -> dict[Path, str]:
     return _build_explicit_targets(
         {
-            Path("ext/deg_rips/include/deg_rips/Edge_domination_checker.h"): _patch_deg_rips_edge_copy_reducer,
+            Path(
+                "ext/deg_rips/include/deg_rips/Edge_domination_checker.h"
+            ): _patch_deg_rips_edge_copy_reducer,
         }
     )
 
 
 GENERATORS = {
+    "2pac": (
+        _twopac_targets,
+        PATCH_DIR / "twopac_ordinary_homology.patch",
+    ),
     "deg_rips": (
         _deg_rips_targets,
         PATCH_DIR / "deg_rips_edge_copy_reducer.patch",
@@ -1063,6 +1258,10 @@ GENERATORS = {
     "mpfree": (
         _mpfree_targets,
         PATCH_DIR / "mpfree_runtime_logs.patch",
+    ),
+    "mpfree_features": (
+        _mpfree_features_targets,
+        PATCH_DIR / "mpfree_features.patch",
     ),
     "muphasa": (
         _muphasa_targets,
@@ -1078,12 +1277,23 @@ GENERATORS = {
     ),
 }
 
+SOURCE_ROOT_PREFIXES = {
+    "2pac": Path("ext/2pac"),
+}
 
-def _build_patch(library: str) -> str:
+
+def _build_patch(library: str, source_root: Path | None = None) -> str:
+    if source_root is not None and library not in SOURCE_ROOT_PREFIXES:
+        raise ValueError("--source-root supports only the 2pac generator")
     target_fn, _ = GENERATORS[library]
+    targets = target_fn() if source_root is None else target_fn(source_root)
     outputs = []
-    for rel_path, patched in target_fn().items():
-        original_path = REPO_ROOT / rel_path
+    for rel_path, patched in targets.items():
+        original_path = (
+            REPO_ROOT / rel_path
+            if source_root is None
+            else source_root / rel_path.relative_to(SOURCE_ROOT_PREFIXES[library])
+        )
         if original_path.exists():
             original = original_path.read_text().splitlines(keepends=True)
             fromfile = f"a/{rel_path.as_posix()}"
@@ -1106,9 +1316,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate vendored patch files.")
     parser.add_argument("library", choices=sorted(GENERATORS))
     parser.add_argument("--output", type=Path, default=None, help="Patch output path")
+    parser.add_argument(
+        "--source-root",
+        type=Path,
+        default=None,
+        help="Configured source directory for 2pac",
+    )
     args = parser.parse_args(argv)
 
-    patch_text = _build_patch(args.library)
+    patch_text = _build_patch(args.library, args.source_root)
     if not patch_text:
         print(f"No changes generated for {args.library}.", file=sys.stderr)
         return 1

@@ -5,6 +5,7 @@ if(MULTIPERS_FEATURE_MPFREE)
     ${MULTIPERS_BACKEND_TARGET}
     "${MULTIPERS_MPFREE_PATCH_OVERLAY_ROOT}/ext/mpfree/include"
     "${CMAKE_SOURCE_DIR}/ext/mpfree/include"
+    "${MULTIPERS_MPFREE_PATCH_OVERLAY_ROOT}/ext/mpfree/mpp_utils_mod/include"
     "${CMAKE_SOURCE_DIR}/ext/mpfree/mpp_utils_mod/include"
     "${CMAKE_SOURCE_DIR}/ext/mpfree/phat_mod/include"
     "${CMAKE_SOURCE_DIR}/ext/mpfree/scc_mod/include"

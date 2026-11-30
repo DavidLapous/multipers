@@ -1,0 +1,48 @@
+--- a/ext/2pac/Cone.cpp
++++ b/ext/2pac/Cone.cpp
+@@ -8,18 +8,21 @@
+ #include <string>
+ #include <vector>
+ 
+-Cone::Cone(std::shared_ptr<Complex> _complex, bool _coordinate):
++Cone::Cone(std::shared_ptr<Complex> _complex, bool _coordinate, bool _reduced_h0):
+     complex(std::move(_complex)),
+-    coordinate(_coordinate)
++    coordinate(_coordinate),
++    reduced_h0(_reduced_h0)
+ {}
+ GradedMatrix Cone::next_matrix() {
+     assert(complex->is_cochain());
+     GradedMatrix M = complex->next_matrix();
+     Timing::time t("Building algebraic cone for " + std::to_string(int(coordinate)) + " th coordinate.");
+-    // For the first matrix, the cone comes from the augmentation map of reduced cohomology. The generator for that is placed at (-inf, -inf)
+-    // TODO: Actually, it should probably be the minimum grade of a point.
++    // Reduced cohomology includes an augmentation; ordinary cohomology
++    // starts with the zero map from degree -1.
+     if(!initialized) {
+-        previous = GradedMatrix::ones(M.column_grades, {{grade::max, grade::max}});
++        previous = reduced_h0
++            ? GradedMatrix::ones(M.column_grades, {{grade::max, grade::max}})
++            : GradedMatrix(M.column_grades, {});
+         initialized = true;
+     }
+     assert(M.is_well_defined());
+--- a/ext/2pac/Cone.hpp
++++ b/ext/2pac/Cone.hpp
+@@ -13,7 +13,7 @@
+  */
+ class Cone: public Complex {
+     public:
+-    Cone(std::shared_ptr<Complex> complex, bool coordinate);
++    Cone(std::shared_ptr<Complex> complex, bool coordinate, bool reduced_h0 = true);
+     GradedMatrix next_matrix();
+     bool is_cochain(){return true;}
+     private:
+@@ -21,6 +21,7 @@
+     GradedMatrix previous;
+     bool initialized = false;
+     const bool coordinate;
++    const bool reduced_h0;
+ };
+ 
+ /** Makes complex acyclic for large coordinates, using homology basis.

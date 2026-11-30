@@ -401,7 +401,18 @@
      
      /* Sort columns colexicographically */
      sort(columns.begin(), columns.end(), [ ](  SignatureColumn& lhs,  SignatureColumn& rhs )
-@@ -1594,7 +1595,7 @@
+@@ -1544,6 +1545,10 @@
+     
+     for(size_t i=0; i<columns.size(); i++){
+         Syz.push_back(std::vector<signature_t>());
++        if(columns[i].get_pivot_index() == -1){
++            syzygies.push_back(std::move(columns[i].syzygy));
++            Syz[i].push_back(signature_t(columns[i].grade, syzygies.size()-1));
++        }
+     }
+     
+     /* Main algorithm that iterates through the index set */
+@@ -1594,7 +1599,7 @@
              syzygies_output.push_back(SignatureColumn(Syz[i][j].get_grade(), syzygies_output.size(), syzygies[Syz[i][j].get_index()]));
          }
      }
@@ -410,7 +421,7 @@
      return syzygies_output;
  }
  
-@@ -1611,7 +1612,7 @@
+@@ -1611,7 +1616,7 @@
       hash_map<size_t, size_t> -- a map that sends a local positive row to a local negative column.
       
       */
@@ -419,7 +430,7 @@
      hash_map<size_t, size_t> pairs;
      for(size_t column_index=0; column_index < columns.size(); column_index++){
          if(columns[column_index].local != 1 && columns[column_index].get_pivot().get_index() != -1 && row_grades[columns[column_index].get_pivot().get_index()] == columns[column_index].grade){
-@@ -1640,7 +1641,7 @@
+@@ -1640,7 +1645,7 @@
              }
          }
      }
@@ -428,7 +439,7 @@
      return pairs;
  }
  
-@@ -1656,7 +1657,7 @@
+@@ -1656,7 +1661,7 @@
       Matrix -- a minimized presentation matrix.
       
       */
@@ -437,7 +448,7 @@
      
      Matrix global_columns;
      for(size_t index_column_to_reduce = 0; index_column_to_reduce<columns.size();index_column_to_reduce++) {
-@@ -1683,7 +1684,7 @@
+@@ -1683,7 +1688,7 @@
              global_columns.push_back(global_column);
          }
      }
@@ -446,7 +457,7 @@
      return global_columns;
  }
  
-@@ -1800,7 +1801,7 @@
+@@ -1800,7 +1805,7 @@
       */
      
      /* Vectors to store the columns of the GBs */
@@ -455,7 +466,7 @@
      
      /* Sort columns colexicographically */
      sort(generators.begin(), generators.end(), [ ](  SignatureColumn& lhs,  SignatureColumn& rhs )
-@@ -1946,7 +1947,7 @@
+@@ -1946,7 +1951,7 @@
       */
      
      /* Vectors to store the columns of the GBs */
@@ -464,7 +475,7 @@
      
      for(size_t i=0; i<generators.size(); i++){
          generators[i].signature_index = i;
-@@ -2108,7 +2109,7 @@
+@@ -2108,7 +2113,7 @@
               return lhs.signature_index < rhs.signature_index;
           });
      get_mem_usage(virt_memory, res_memory);
@@ -473,7 +484,7 @@
      return std::pair<Matrix, Matrix>(minimal_generating_set, change_of_basis_map);
  }
  
-@@ -2140,7 +2141,7 @@
+@@ -2140,7 +2145,7 @@
       hash_map<size_t, grade_t> -- a map of the row grades.
       */
      
@@ -482,7 +493,7 @@
      
      /* Sort columns colexicographically */
      for(size_t i=0; i<columns.size(); i++){
-@@ -2533,7 +2534,7 @@
+@@ -2533,7 +2538,7 @@
              }
          }
      }
@@ -491,7 +502,7 @@
      
      Matrix filtered_gb_columnsH;
      size_t j = 0;
-@@ -2596,7 +2597,7 @@
+@@ -2596,7 +2601,7 @@
       hash_map<size_t, grade_t> -- a map of the row grades.
       */
      
@@ -500,7 +511,7 @@
      
      /* Sort columns colexicographically */
      for(size_t i=0; i<columns.size(); i++){
-@@ -3026,7 +3027,7 @@
+@@ -3026,7 +3031,7 @@
              }
          }
      }
@@ -509,7 +520,7 @@
      
      Matrix filtered_gb_columnsH;
      size_t j = 0;
-@@ -3084,7 +3085,7 @@
+@@ -3084,7 +3089,7 @@
       
       */
      
@@ -518,16 +529,39 @@
      Matrix generating_set_image = compute_minimal_generating_set(image_generators);
      
      //Sort image and kernel gens in colex and lex respectively
-@@ -3108,7 +3109,7 @@
+@@ -3108,15 +3113,10 @@
          generating_set_kernel[i].syzygy.push(column_entry_t(1, i));
      }
      
 -    std::cout << "Expressing the image columns in terms of the kernel...";
+-    
+-    hash_map<size_t, size_t> index_map_low, index_map_high;
 +    MUPHASA_COUT << "Expressing the image columns in terms of the kernel...";
-     
-     hash_map<size_t, size_t> index_map_low, index_map_high;
++    
      for(size_t i=0; i<generating_set_kernel.size(); i++){
-@@ -3164,7 +3165,7 @@
+         generating_set_kernel[i].signature_index = i;
+-        index_map_high[generating_set_kernel[i].grade.back()] = i;
+-        if(index_map_low.find(generating_set_kernel[i].grade.back()) == index_map_low.end()){
+-            index_map_low[generating_set_kernel[i].grade.back()] = i;
+-        }
+     }
+     
+     
+@@ -3135,7 +3135,12 @@
+         grade_t& v = column.grade;
+         
+         /* Initialize Macaulay matrix */
+-        for( size_t i=0; i<=index_map_high[v.back()]; i++ ){
++        const auto active_kernel_count = std::upper_bound(
++            generating_set_kernel.begin(), generating_set_kernel.end(), v.back(),
++            [](const auto grade, const auto& generator) {
++                return grade < generator.grade.back();
++            }) - generating_set_kernel.begin();
++        for( size_t i=0; i<static_cast<size_t>(active_kernel_count); i++ ){
+             if(generating_set_kernel[i].size()>0 && generating_set_kernel[i].grade[0] <= v[0]){
+                 pivot = generating_set_kernel[i].get_pivot().get_index();
+                 if(pivot_map[pivot] > -1 && pivot_map[pivot] < i){
+@@ -3164,7 +3169,7 @@
              pivot = column.get_pivot().get_index();
              if(pivot != -1){
                  if(pivot_map[pivot] == -1){
@@ -536,7 +570,7 @@
                      throw "Failed to express image column in terms of kernel generating set.";
                  }
                  column.plus(generating_set_kernel[pivot_map[pivot]]);
-@@ -3218,7 +3219,7 @@
+@@ -3218,7 +3223,7 @@
          minimized_presentation.push_back(column);
      }
      
@@ -545,7 +579,7 @@
      return std::pair<Matrix, hash_map<size_t, grade_t>>(minimized_presentation, row_grade_map);
  }
  
-@@ -3226,7 +3227,7 @@
+@@ -3226,7 +3231,7 @@
      /** Input a minimal set of generators for the image and a Groebner basis for the kernel.
       
       */
@@ -554,7 +588,7 @@
      
      sort(kernel_generators.begin(), kernel_generators.end(),[ ](  SignatureColumn& lhs,  SignatureColumn& rhs )
           {
-@@ -3274,7 +3275,7 @@
+@@ -3274,7 +3279,7 @@
      }
      
      Matrix syzygy_module = compute_syzygy_module(kernel_generators);
@@ -563,7 +597,7 @@
      for(auto& column : translated_image_columns){
          syzygy_module.push_back(column);
      }
-@@ -3283,7 +3284,7 @@
+@@ -3283,7 +3288,7 @@
      Matrix& generating_set_kernel = m_pair.first;
      Matrix& change_of_basis_map = m_pair.second;
      
@@ -572,7 +606,7 @@
      
      hash_map<size_t, grade_t> row_grade_map;
      for(size_t j=0; j<generating_set_kernel.size(); j++){
-@@ -3313,9 +3314,9 @@
+@@ -3313,9 +3318,9 @@
              }
              if(ker_column.get_pivot().get_index() != -1){
                  copy.print();
@@ -584,7 +618,7 @@
                  ker_column.print();
                  throw "Column non-zero";
              }
-@@ -3325,7 +3326,7 @@
+@@ -3325,7 +3330,7 @@
          }
      }
  
@@ -593,7 +627,7 @@
      
      // Compute minimal generating set from syz-module and image columns
      sort(presentation.begin(), presentation.end(),[ ](  SignatureColumn& lhs,  SignatureColumn& rhs )
-@@ -3397,7 +3398,7 @@
+@@ -3397,7 +3402,7 @@
          grade_t v = grade_iterator.next();
          size_t max_rank_index = 0;
          if ( v == vv ) {
@@ -602,7 +636,7 @@
          }
          for ( size_t k=0; k<=v[v.size()-1]; k++ ) {
              // Calculate rank of map from v-i to v+i
-@@ -3953,7 +3954,7 @@
+@@ -3953,7 +3958,7 @@
      auto stop = std::chrono::high_resolution_clock::now();
      auto duration = std::chrono::duration_cast<std::chrono::seconds>(stop - start);
      
@@ -611,7 +645,7 @@
      GradedMatrix graded_matrix = translateOutputMatrix(presentation_output.first);
      for(std::pair<size_t, grade_t> entry : presentation_output.second){
          std::vector<int> row_grade;
-@@ -4105,7 +4106,7 @@
+@@ -4105,7 +4110,7 @@
      std::pair<Matrix, std::vector<grade_t>> minimal_presentation = computeMinimalPresentation_3p(image, input_matrix, debug);
      auto stop = std::chrono::high_resolution_clock::now();
      auto b_time = std::chrono::duration_cast<std::chrono::milliseconds>(stop - start);
@@ -620,7 +654,7 @@
      double time = b_time.count();
      double size = minimal_presentation.first.size();
      return std::vector<double>{time, res_memory, size};
-@@ -4117,7 +4118,7 @@
+@@ -4117,7 +4122,7 @@
      std::pair<Matrix, hash_map<size_t, grade_t>> presentation = compute_presentation_schreyer(image, kernel);
      auto stop = std::chrono::high_resolution_clock::now();
      auto b_time = std::chrono::duration_cast<std::chrono::milliseconds>(stop - start);
@@ -629,7 +663,7 @@
      double time = b_time.count();
      double size = presentation.first.size();
      return std::vector<double>{time, res_memory, size};
-@@ -4133,7 +4134,7 @@
+@@ -4133,7 +4138,7 @@
      std::vector<std::vector<double>> output_size;
      std::vector<double> boundary_matrix_size;
      while(n < 201){
@@ -638,7 +672,7 @@
          uint32_t seed = 1;
          std::vector<std::vector<input_t>> points = time_varying_point_cloud(10, 10*n, 3, seed);//time_varying_point_cloud(60, 100, 3, 1);
          std::vector<std::vector<input_t>> xpoints = points;
-@@ -4194,7 +4195,7 @@
+@@ -4194,7 +4199,7 @@
          Matrix boundary = boundaries.second;
          Matrix image = compute_minimal_generating_set(boundaries.first);
          
@@ -647,7 +681,7 @@
          
          for(size_t i=0; i<boundary.size(); i++){
              boundary[i].signature_index = i;
-@@ -4239,34 +4240,34 @@
+@@ -4239,34 +4244,34 @@
          output_size.push_back(std::vector<double>{gb_schreyer[2], gb_res[2]});
          boundary_matrix_size.push_back(boundary.size());
          
@@ -701,7 +735,7 @@
      }
  }
  
-@@ -4274,7 +4275,7 @@
+@@ -4274,7 +4279,7 @@
  /* Input */
  
  void print_usage_and_exit(int exit_code) {
@@ -710,7 +744,7 @@
      << "Usage: "
      << "mph "
      << "[options] [filename]" << std::endl
-@@ -4322,7 +4323,7 @@
+@@ -4322,7 +4327,7 @@
          Matrix high_matrix, low_matrix;
          std::ifstream file_stream(filename);
          if (file_stream.fail()) {
@@ -719,7 +753,7 @@
              exit(-1);
          }
          read_input_file<SyzColumn, SyzColumn>(file_stream, high_matrix, low_matrix);
-@@ -4330,7 +4331,7 @@
+@@ -4330,7 +4335,7 @@
      } else{
          std::ifstream file_stream(filename);
          if (filename && file_stream.fail()) {
