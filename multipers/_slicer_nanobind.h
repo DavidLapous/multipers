@@ -759,6 +759,35 @@ inline void bind_slicer(nb::module_& module) {
           },
           "grid"_a)
       .def(
+          "_grid_squeeze_exact_raw",
+          [](Slicer& self, bool inplace) {
+            auto squeezed = self.get_filtered_complex().coarsen_exact();
+            if (squeezed.second.empty()) throw nb::value_error("empty filtration grid");
+            // The sorted distinct axes go straight to the grid's backing attribute as a list of owned arrays; the
+            // setter's checks hold by construction.
+            nb::list grid;
+            for (auto& axis : squeezed.second)
+              grid.append(std::visit(
+                  [](auto& values) {
+                    using T = typename std::remove_cvref_t<decltype(values)>::value_type;
+                    const auto size = values.size();
+                    return nb::cast(multipers::nanobind_utils::owned_array<T>(std::move(values), {size}));
+                  },
+                  axis));
+            nb::object out;
+            if (inplace) {
+              self.replace_complex(std::move(squeezed.first));
+              out = nb::find(&self);
+            } else {
+              Slicer result(self);
+              result.replace_complex(std::move(squeezed.first));
+              out = publish(std::move(result), &self);
+            }
+            out.attr("_filtration_grid") = grid;
+            return out;
+          },
+          "inplace"_a)
+      .def(
           "to_colexical",
           [](const Slicer& self, bool permutation) -> nb::object {
             require_no_basis(self, "to_colexical");

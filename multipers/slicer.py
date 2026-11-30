@@ -635,37 +635,48 @@ def _grid_squeeze(
         )
         return temp.grid_squeeze(subgrid, coordinates=coordinates, inplace=inplace)
 
-    if filtration_grid is None:
-        filtration_grid = compute_grid(
-            self.get_filtrations_values().T,
-            strategy=strategy,
-            resolution=resolution,
-            threshold_min=threshold_min,
-            threshold_max=threshold_max,
-        )
-    api = api_from_tensor(filtration_grid[0]) if len(filtration_grid) else None
-    c_grid = (
-        []
-        if api is None
-        else [
-            api.asnumpy(g, dtype=self.dtype, contiguous=True) for g in filtration_grid
-        ]
-    )
     pres_degree = self.pres_degree
     minpres_degree = self.minpres_degree
     is_minres = self.is_minres
-    if inplace or not coordinates:
-        self.coarsen_on_grid_inplace(c_grid, coordinates)
-        if minpres_degree >= 0 and _is_minimal_presentation(self):
-            self._mark_minpres(minpres_degree, is_minres=is_minres)
-        else:
-            self._mark_pres(pres_degree)
+    if (
+        filtration_grid is None
+        and strategy == "exact"
+        and resolution is None
+        and threshold_min is None
+        and threshold_max is None
+        and coordinates
+    ):
+        # One native pass computes the exact grid and coordinates, and publishes both.
+        out = self._grid_squeeze_exact_raw(inplace)
+    else:
+        if filtration_grid is None:
+            filtration_grid = compute_grid(
+                self.get_filtrations_values().T,
+                strategy=strategy,
+                resolution=resolution,
+                threshold_min=threshold_min,
+                threshold_max=threshold_max,
+            )
+        api = api_from_tensor(filtration_grid[0]) if len(filtration_grid) else None
+        c_grid = (
+            []
+            if api is None
+            else [
+                api.asnumpy(g, dtype=self.dtype, contiguous=True) for g in filtration_grid
+            ]
+        )
+        if inplace or not coordinates:
+            self.coarsen_on_grid_inplace(c_grid, coordinates)
+            if minpres_degree >= 0 and _is_minimal_presentation(self):
+                self._mark_minpres(minpres_degree, is_minres=is_minres)
+            else:
+                self._mark_pres(pres_degree)
+            if coordinates:
+                self.filtration_grid = sanitize_grid(filtration_grid, api=api)
+            return self
+        out = self.coarsen_on_grid_copy(c_grid)
         if coordinates:
-            self.filtration_grid = sanitize_grid(filtration_grid, api=api)
-        return self
-    out = self.coarsen_on_grid_copy(c_grid)
-    if coordinates:
-        out.filtration_grid = sanitize_grid(filtration_grid, api=api)
+            out.filtration_grid = sanitize_grid(filtration_grid, api=api)
     if minpres_degree >= 0 and _is_minimal_presentation(out):
         out._mark_minpres(minpres_degree, is_minres=is_minres)
     else:
