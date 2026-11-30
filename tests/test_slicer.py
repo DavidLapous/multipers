@@ -640,3 +640,190 @@ def test_astypes():
 
     slicer = mp.Slicer(st)
     assert slicer.astype() is slicer
+
+
+def _packed_kcritical_factory_arrays(width=2):
+    # Two parallel edges form a genuine F2 cycle, with an empty-lifetime filling.
+    grades = np.array(
+        [[-0.0, 2.0], [2.0, 0.0], [0.0, 0.0], [2.0, 2.0], [3.0, 1.0]],
+        dtype=np.float64,
+    )
+    if width != 2:
+        grades = np.column_stack(
+            [grades, np.zeros((len(grades), width - 2), dtype=np.float64)]
+        )
+    return [
+        np.array([0, 0, 0, 2, 4, 6], dtype=np.int64),
+        np.array([0, 1, 0, 1, 2, 3], dtype=np.int32),
+        np.array([0, 0, 1, 1, 2], dtype=np.int32),
+        np.array([0, 2, 3, 5, 5, 5], dtype=np.int64),
+        grades,
+    ]
+
+
+@pytest.mark.parametrize("width", [2, 3, 5])
+def test_packed_kcritical_factory_values_pickle_and_input_ownership(width):
+    from multipers import _slicer_nanobind as slicer_nb
+
+    arrays = _packed_kcritical_factory_arrays(width)
+    expected = [a.copy() for a in arrays]
+    slicer = slicer_nb._from_packed(*arrays)
+    configured = mp.Slicer(
+        return_type_only=True,
+        vineyard=False,
+        kcritical=True,
+        dtype=np.float64,
+        backend="Matrix",
+        filtration_container="Contiguous",
+    )
+    assert callable(configured)
+    configured_slicer = configured()
+    assert configured_slicer.is_kcritical == slicer.is_kcritical
+    assert configured_slicer.is_vine == slicer.is_vine
+    assert configured_slicer.pers_backend == slicer.pers_backend
+    assert np.dtype(configured_slicer.dtype) == np.dtype(slicer.dtype)
+    assert mps.is_slicer(slicer)
+    assert slicer.num_parameters == width
+    assert not slicer.is_minpres
+    assert not slicer.is_minres
+    assert slicer.filtration_grid is None
+    # Inputs may be mutated/released immediately; no native view may borrow them.
+    for a in arrays:
+        a.fill(99)
+    del arrays
+    boundaries = [
+        expected[1][expected[0][i] : expected[0][i + 1]].tolist()
+        for i in range(len(expected[2]))
+    ]
+    lifetimes = [
+        expected[4][expected[3][i] : expected[3][i + 1]]
+        for i in range(len(expected[2]))
+    ]
+    reference = mp.Slicer(slicer, return_type_only=True)(
+        boundaries, expected[2], lifetimes
+    )
+    reference_bars = reference.persistence_on_line(np.zeros(width), np.ones(width))
+    for restored in (slicer, pkl.loads(pkl.dumps(slicer))):
+        np.testing.assert_array_equal(restored.get_dimensions(), expected[2])
+        for actual, wanted in zip(restored.get_boundaries(packed=True), expected[:2]):
+            np.testing.assert_array_equal(actual, wanted)
+        offsets, grades = restored.get_filtrations(packed=True)
+        np.testing.assert_array_equal(offsets, expected[3])
+        np.testing.assert_array_equal(grades, expected[4])
+        assert restored.num_parameters == width
+        for actual_bars, wanted_bars in zip(
+            restored.persistence_on_line(np.zeros(width), np.ones(width)),
+            reference_bars,
+        ):
+            np.testing.assert_array_equal(actual_bars, wanted_bars)
+
+
+@pytest.mark.parametrize("width", [0, 1, 2, 5])
+@pytest.mark.parametrize("cells", [0, 3])
+def test_packed_kcritical_factory_empty_lifetimes_and_schema(width, cells):
+    from multipers import _slicer_nanobind as slicer_nb
+
+    slicer = slicer_nb._from_packed(
+        np.zeros(cells + 1, dtype=np.int64),
+        np.empty(0, dtype=np.int32),
+        np.zeros(cells, dtype=np.int32),
+        np.zeros(cells + 1, dtype=np.int64),
+        np.empty((0, width), dtype=np.float64),
+    )
+    expected_width = width if cells else 0
+    assert len(slicer) == cells
+    assert slicer.num_parameters == expected_width
+    offsets, grades = slicer.get_filtrations(packed=True)
+    np.testing.assert_array_equal(offsets, np.zeros(cells + 1, dtype=np.int64))
+    expected_shape = (cells, 0) if width == 0 else (0, expected_width)
+    assert grades.shape == expected_shape
+    restored = pkl.loads(pkl.dumps(slicer))
+    assert restored.num_parameters == expected_width
+    np.testing.assert_array_equal(restored.get_filtrations(packed=True)[0], offsets)
+    assert restored.get_filtrations(packed=True)[1].shape == expected_shape
+
+
+def test_packed_kcritical_factory_first_empty_lifetime_preserves_later_rows():
+    from multipers import _slicer_nanobind as slicer_nb
+
+    grades = np.array([[1.0, np.inf, -np.inf], [np.inf, 2.0, -np.inf]])
+    offsets = np.array([0, 0, 2], dtype=np.int64)
+    slicer = slicer_nb._from_packed(
+        np.zeros(3, dtype=np.int64),
+        np.empty(0, dtype=np.int32),
+        np.zeros(2, dtype=np.int32),
+        offsets,
+        grades,
+    )
+    actual_offsets, actual_grades = slicer.get_filtrations(packed=True)
+    np.testing.assert_array_equal(actual_offsets, offsets)
+    np.testing.assert_array_equal(actual_grades, grades)
+    assert slicer.get_filtration(0).shape == (0, 3)
+
+
+@pytest.mark.parametrize(
+    "slot,replacement",
+    [
+        (0, np.array([], dtype=np.int64)),
+        (0, np.array([0, 0, 0, 2, 4], dtype=np.int64)),
+        (0, np.array([1, 1, 1, 3, 5, 6], dtype=np.int64)),
+        (0, np.array([0, 0, -1, 2, 4, 6], dtype=np.int64)),
+        (0, np.array([0, 0, 0, 4, 2, 6], dtype=np.int64)),
+        (0, np.array([0, 0, 0, 2, 4, 7], dtype=np.int64)),
+        (0, np.array([0, 0, 0, 2, 4, 5], dtype=np.int64)),
+        (1, np.array([-1, 1, 0, 1, 2, 3], dtype=np.int32)),
+        (1, np.array([2, 1, 0, 1, 2, 3], dtype=np.int32)),
+        (1, np.array([0, 1, 0, 1, 0, 3], dtype=np.int32)),
+        (2, np.array([0, 0, -1, 1, 2], dtype=np.int32)),
+        (2, np.array([0, 0, 0, 1, 2], dtype=np.int32)),
+        (2, np.array([0, 0, 2, 1, 2], dtype=np.int32)),
+        (2, np.zeros(4, dtype=np.int32)),
+        (3, np.array([], dtype=np.int64)),
+        (3, np.array([0, 2, 3, 5, 5], dtype=np.int64)),
+        (3, np.array([1, 2, 3, 5, 5, 5], dtype=np.int64)),
+        (3, np.array([0, -1, 3, 5, 5, 5], dtype=np.int64)),
+        (3, np.array([0, 3, 2, 5, 5, 5], dtype=np.int64)),
+        (3, np.array([0, 2, 3, 5, 5, 6], dtype=np.int64)),
+        (3, np.array([0, 2, 3, 4, 4, 4], dtype=np.int64)),
+        (4, np.full((5, 2), np.nan, dtype=np.float64)),
+        (4, np.empty((1, 0), dtype=np.float64)),
+    ],
+)
+def test_packed_kcritical_factory_rejects_malformed_native_input(slot, replacement):
+    from multipers import _slicer_nanobind as slicer_nb
+
+    arrays = _packed_kcritical_factory_arrays()
+    arrays[slot] = replacement
+    before = [a.copy() for a in arrays]
+    with pytest.raises(ValueError):
+        slicer_nb._from_packed(*arrays)
+    for actual, wanted in zip(arrays, before):
+        np.testing.assert_array_equal(actual, wanted)
+
+
+@pytest.mark.parametrize("slot", range(5))
+def test_packed_kcritical_factory_rejects_dtype_conversion(slot):
+    from multipers import _slicer_nanobind as slicer_nb
+
+    arrays = _packed_kcritical_factory_arrays()
+    dtype = np.float32 if slot == 4 else np.float64
+    arrays[slot] = arrays[slot].astype(dtype)
+    with pytest.raises(TypeError):
+        slicer_nb._from_packed(*arrays)
+
+
+def test_packed_kcritical_factory_rejects_noncontiguous_grades():
+    from multipers import _slicer_nanobind as slicer_nb
+
+    arrays = _packed_kcritical_factory_arrays()
+    arrays[4] = np.asfortranarray(arrays[4])
+    with pytest.raises(TypeError):
+        slicer_nb._from_packed(*arrays)
+
+
+def test_packed_kcritical_factory_private_names():
+    from multipers import _slicer_nanobind as slicer_nb
+
+    assert mps._from_packed is slicer_nb._from_packed
+    assert not hasattr(slicer_nb, "build_kcritical_contiguous_slicer_from_packed_f64")
+    assert not hasattr(slicer_nb, "build_kcritical_contiguous_slicer_from_ptr")

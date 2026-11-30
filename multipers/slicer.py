@@ -29,6 +29,7 @@ from multipers.grids import (
 
 
 Slicer_type = _nb.Slicer
+_from_packed = _nb._from_packed
 available_columns = set(_nb.available_columns)
 default_column_type = "UNORDERED_SET"
 available_dtype = {np.dtype(dtype).type for dtype in _nb.available_dtype}

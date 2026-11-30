@@ -4,7 +4,11 @@
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
+#include <cmath>
 #include <cstdint>
+#include <limits>
+#include <span>
+#include <stdexcept>
 #include <vector>
 #include "ext_interface/backend_log_policy.hpp"
 #include "graph_mph0/nanobind_interface.hpp"
@@ -16,6 +20,81 @@ namespace nb = nanobind;
 namespace runtime = multipers::slicer_bindings;
 using namespace nb::literals;
 using namespace Gudhi::multi_persistence;
+using Complex = Gudhi::multi_persistence::Multi_parameter_filtered_complex;
+
+namespace {
+template <typename T, int N>
+using Packed_array = nb::ndarray<const T, nb::ndim<N>, nb::c_contig, nb::device::cpu>;
+
+void validate_offsets(std::span<const std::int64_t> offsets, std::size_t cells, std::size_t entries, const char* name) {
+  if (cells == std::numeric_limits<std::size_t>::max() || offsets.size() != cells + 1 || offsets.front() != 0)
+    throw std::invalid_argument(std::string(name) + " must have one zero-based delimiter per cell plus one.");
+  for (std::size_t i = 0; i < offsets.size(); ++i)
+    if (offsets[i] < 0 || static_cast<std::uint64_t>(offsets[i]) > entries || (i && offsets[i] < offsets[i - 1]))
+      throw std::invalid_argument(std::string(name) + " must be nonnegative, nondecreasing and in range.");
+  if (static_cast<std::uint64_t>(offsets.back()) != entries)
+    throw std::invalid_argument(std::string(name) + " must span all entries.");
+}
+
+Complex kcritical_packed_complex(std::span<const std::int64_t> offsets,
+                                 std::span<const std::int32_t> faces,
+                                 std::span<const std::int32_t> dimensions,
+                                 std::span<const std::int64_t> corners,
+                                 std::span<const double> values,
+                                 std::size_t rows,
+                                 std::size_t width) {
+  validate_offsets(offsets, dimensions.size(), faces.size(), "boundary_indptr");
+  validate_offsets(corners, dimensions.size(), rows, "grade_indptr");
+  if ((width == 0 ? rows != 0 : rows > std::numeric_limits<std::size_t>::max() / width) ||
+      values.size() != rows * width)
+    throw std::invalid_argument("Invalid packed grade shape.");
+  if (dimensions.size() > std::numeric_limits<Cell_id>::max())
+    throw std::overflow_error("Packed input exceeds the generator index capacity.");
+  for (double value : values)
+    if (std::isnan(value)) throw std::invalid_argument("Packed grades must not contain NaN.");
+  Packed_topology topology;
+  topology.dimensions.assign(dimensions.begin(), dimensions.end());
+  topology.boundary_offsets.assign(offsets.begin(), offsets.end());
+  topology.boundary_indices.reserve(faces.size());
+  for (std::size_t i = 0; i < dimensions.size(); ++i) {
+    if (dimensions[i] < 0 || (!dimensions[i] && offsets[i] != offsets[i + 1]))
+      throw std::invalid_argument("Packed dimensions must be nonnegative and vertices must have empty boundaries.");
+    for (auto j = offsets[i]; j < offsets[i + 1]; ++j) {
+      const auto face = faces[j];
+      if (face < 0 || static_cast<std::size_t>(face) >= i ||
+          static_cast<std::int64_t>(dimensions[face]) + 1 != dimensions[i])
+        throw std::invalid_argument("Packed boundaries must reference earlier generators of one lower dimension.");
+      topology.boundary_indices.push_back(face);
+    }
+  }
+  Packed_grades grades;
+  grades.scalar = Grade_scalar::Float64;
+  grades.storage = Lifetime_storage::MultiCritical;
+  grades.is_kcritical = true;
+  grades.cell_count = dimensions.size();
+  grades.num_parameters = dimensions.empty() ? 0 : width;
+  grades.cell_corner_offsets.assign(corners.begin(), corners.end());
+  grades.physical_values = std::vector<double>(values.begin(), values.end());
+  return Complex::from_owned(std::move(topology), std::move(grades));
+}
+
+nb::object build_kcritical_packed(Packed_array<std::int64_t, 1> offsets,
+                                  Packed_array<std::int32_t, 1> faces,
+                                  Packed_array<std::int32_t, 1> dimensions,
+                                  Packed_array<std::int64_t, 1> corners,
+                                  Packed_array<double, 2> values) {
+  auto complex = kcritical_packed_complex({offsets.data(), offsets.size()},
+                                          {faces.data(), faces.size()},
+                                          {dimensions.data(), dimensions.size()},
+                                          {corners.data(), corners.size()},
+                                          {values.data(), values.size()},
+                                          values.shape(0),
+                                          values.shape(1));
+  // The default backend, resolved by the core like every runtime-configured Slicer.
+  const runtime::Runtime_config config;
+  return runtime::publish(Slicer(std::move(complex), config.options, config.factory()));
+}
+}  // namespace
 
 NB_MODULE(_slicer_nanobind, m) {
   m.doc() = "Runtime-configured owning native Slicer bindings";
@@ -57,6 +136,13 @@ NB_MODULE(_slicer_nanobind, m) {
       "boundary_flat"_a,
       "generator_dimensions"_a,
       "grades_flat"_a);
+  m.def("_from_packed",
+        &build_kcritical_packed,
+        "boundary_indptr"_a.noconvert(),
+        "boundary_flat"_a.noconvert(),
+        "generator_dimensions"_a.noconvert(),
+        "grade_indptr"_a.noconvert(),
+        "grades_flat"_a.noconvert());
   m.def("_graph_mph0_minimal_presentation",
         &mpnb::graph_mph0_minimal_presentation,
         "slicer"_a,
