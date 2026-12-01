@@ -154,3 +154,14 @@ def test_slicer_copies_share_the_validated_grid():
     with pytest.raises(TypeError, match="increasing"):
         copies[0].filtration_grid = (np.array([1.0, 0.0]), np.array([0.0, 1.0]))
     assert copies[0].filtration_grid is grid
+
+
+def test_signed_measure_of_empty_slicer_takes_width_from_explicit_grid():
+    grid = (np.array([0.0, 1.0]), np.array([0.0, 2.0]))
+    ((points, weights),) = mp.signed_measure(mp.Slicer(), grid=grid, degree=0)
+    assert points.shape == (0, 2) and weights.shape == (0,)
+    ((points, _),) = mp.signed_measure(mp.Slicer(), grid=grid, degree=0, invariant="rank")
+    assert points.shape == (0, 4)
+    nonempty = mp.Slicer(_tree(np.float64))
+    with pytest.raises(ValueError, match="do not coincide"):
+        mp.signed_measure(nonempty, grid=grid + (np.array([0.0]),), degree=0)

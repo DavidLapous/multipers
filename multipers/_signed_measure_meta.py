@@ -206,6 +206,9 @@ def signed_measure(
             grid = filtered_complex.filtration_grid
     else:
         grid = tuple(grid)
+        if num_parameters == 0 and len(filtered_complex) == 0:
+            # An empty `Slicer()` has no parameters; the explicit grid gives the measure width.
+            num_parameters = len(grid)
 
     if num_parameters != len(grid):
         raise ValueError(
