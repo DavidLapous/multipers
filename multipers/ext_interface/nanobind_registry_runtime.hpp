@@ -26,6 +26,5 @@ Gudhi::multi_persistence::Multi_parameter_filtered_complex convert_slicer_comple
 nanobind::object build_slicer_object_from_complex(nanobind::handle original,
                                                   Gudhi::multi_persistence::Multi_parameter_filtered_complex complex,
                                                   std::optional<bool> kcritical = std::nullopt);
-nanobind::object convert_slicer(nanobind::handle source, Gudhi::multi_persistence::Grade_scalar scalar, bool kcritical);
 
 }  // namespace multipers::nanobind_helpers

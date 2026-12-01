@@ -301,7 +301,9 @@ def test_configured_constructor_prepares_accelerator_triples_on_cpu(kcritical):
     dimensions = torch.tensor([0, 0, 1], dtype=torch.int32, device=device)
     rows = torch.tensor([[0.0, 1.0], [1.0, 0.0], [2.0, 2.0]], dtype=torch.float32, device=device)
     grades = [rows[:2], rows[1:2], rows[2:]] if kcritical else rows
-    ctor = mp.Slicer(return_type_only=True, dtype=np.float32, kcritical=kcritical)
+    # float32 rows are stored as float32 when that optional dtype is enabled, else converted to float64.
+    stored = np.float32 if "float32" in _nb.available_dtype else np.float64
+    ctor = mp.Slicer(return_type_only=True, dtype=stored, kcritical=kcritical)
     cpu_grades = [g.cpu().numpy() for g in grades] if kcritical else rows.cpu().numpy()
     expected = ctor(maps, dimensions.cpu().numpy(), cpu_grades)
     for style in ("positional", "keyword", "mixed"):

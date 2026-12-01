@@ -69,12 +69,6 @@ nb::object build_slicer_object_from_complex(nb::handle original,
   return output;
 }
 
-nb::object convert_slicer(nb::handle source, Grade_scalar scalar, bool kcritical) {
-  const auto& native = *cast_slicer(source);
-  auto complex = convert_slicer_complex(native.get_filtered_complex(), scalar, kcritical);
-  return multipers::slicer_bindings::publish(Slicer(std::move(complex), native.backend_factory()), &native);
-}
-
 BifiltrationMinpresDegreeBlock extract_bifiltration_minpres_degree_block(nb::handle source, int degree) {
   return extract_bifiltration_minpres_degree_block(*cast_slicer(source), degree);
 }

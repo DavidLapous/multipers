@@ -764,8 +764,68 @@ def _to_scc(
     )
 
 
+def _stored_grid_dtype(grid):
+    """The enabled grade dtype storing the values of all grid axes.
+
+    Mixed axes share their NumPy result type. A disabled floating type is stored as
+    float64; a disabled integer type as int32 when every finite value fits strictly
+    inside int32's infinity sentinels, else as float64 (exactness is checked on
+    conversion).
+    """
+    source = np.result_type(*grid)
+    if source in {np.dtype(dtype) for dtype in available_dtype}:
+        return source
+    if np.issubdtype(source, np.floating):
+        return np.dtype(np.float64)
+    if not np.issubdtype(source, np.integer):
+        raise TypeError(f"Unsupported filtration grid dtype {source}.")
+    int32 = np.iinfo(np.int32)
+    for axis in grid:
+        finite = axis[_finite_grid_values(axis)]
+        if finite.size and (finite.min() <= int32.min or finite.max() >= int32.max):
+            return np.dtype(np.float64)
+    return np.dtype(np.int32)
+
+
+def _grid_infinities(dtype):
+    """(+infinity, -infinity) of a grade dtype; integers use their extreme values, unsigned ones only the maximum."""
+    dtype = np.dtype(dtype)
+    if np.issubdtype(dtype, np.inexact):
+        return dtype.type(np.inf), dtype.type(-np.inf)
+    info = np.iinfo(dtype)
+    return info.max, (info.min if info.min < 0 else None)
+
+
+def _finite_grid_values(axis):
+    positive, negative = _grid_infinities(axis.dtype)
+    return (axis != positive) & (axis != negative if negative is not None else True)
+
+
+def _stored_grid_axis(axis, dtype):
+    """Converts a grid axis to a stored dtype exactly, mapping its infinities to the stored ones."""
+    if axis.dtype == dtype:
+        return axis
+    positive, negative = _grid_infinities(axis.dtype)
+    stored_positive, stored_negative = _grid_infinities(dtype)
+    finite = _finite_grid_values(axis)
+    out = axis.astype(dtype)
+    exact = np.array_equal(out[finite].astype(axis.dtype), axis[finite], equal_nan=True)
+    if exact and np.issubdtype(dtype, np.integer):
+        exact = not np.any(~_finite_grid_values(out[finite]))
+    if not exact:
+        raise ValueError(f"Filtration grid values of dtype {axis.dtype} are not exactly representable as {dtype}.")
+    out[axis == positive] = stored_positive
+    if negative is not None:
+        out[axis == negative] = stored_negative
+    return out
+
+
 def _unsqueeze(self, grid=None, inf_overflow=True):
     grid = self.filtration_grid if grid is None else grid
+    grid = sanitize_grid(grid, numpyfy=True)
+    # One enabled dtype for every axis, so that evaluation keeps each axis's values and infinities exactly.
+    real_dtype = _stored_grid_dtype(grid)
+    grid = tuple(_stored_grid_axis(np.asarray(axis), real_dtype) for axis in grid)
     grid = sanitize_grid(grid, numpyfy=True, add_inf=inf_overflow)
 
     grid_size = np.array([len(g) for g in grid], dtype=np.int32)
@@ -780,43 +840,6 @@ def _unsqueeze(self, grid=None, inf_overflow=True):
             None, grid_size - 1
         )
         new_filtrations = evaluate_in_grid(filtrations, grid)
-
-    # is len(grid) == 0 even possible here? I had the impression that evaluate_in_grid just assumes len(grid) > 0
-    # and will throw an out-of-bound exception if not (i.e. this part is never reached in that case)
-    real_dtype = np.asarray(grid[0]).dtype.type if len(grid) else self.dtype
-    if not np.dtype(real_dtype) in {np.dtype(dtype) for dtype in available_dtype}:
-        if np.issubdtype(real_dtype, np.floating):
-            float_dtypes = [
-                np.dtype(d)
-                for d in available_dtype
-                if np.issubdtype(np.dtype(d), np.floating)
-            ]
-            if float_dtypes:
-                real_dtype = float_dtypes[0]
-            else:
-                warn(
-                    "Grid has floating point dtype, but no floating point dtype is available for this build."
-                    " Casting into integer type instead.",
-                    UserWarning,
-                )
-                real_dtype = self.dtype
-                new_filtrations = np.asarray(new_filtrations, dtype=real_dtype)
-        else:
-            int_dtypes = [
-                np.dtype(d)
-                for d in available_dtype
-                if np.issubdtype(np.dtype(d), np.integer)
-            ]
-            if int_dtypes:
-                real_dtype = int_dtypes[0]
-            else:
-                warn(
-                    "Grid has integer dtype, but no integer dtype is available for this build."
-                    " Casting into floating point type instead.",
-                    UserWarning,
-                )
-                real_dtype = self.dtype
-                new_filtrations = np.asarray(new_filtrations, dtype=real_dtype)
 
     new_slicer = get_matrix_slicer(
         self.is_vine,

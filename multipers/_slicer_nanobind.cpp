@@ -138,7 +138,9 @@ NB_MODULE(_slicer_nanobind, m) {
     return nb::tuple(result);
   };
   m.attr("available_columns") = distinct(&multipers::persistence_provider::Backend::column);
-  m.attr("available_dtype") = nb::make_tuple("int32", "int64", "float32", "float64");
+  nb::list dtypes;
+  for (const auto& row : multipers::stored_grades::dtypes) dtypes.append(runtime::text(row.name));
+  m.attr("available_dtype") = nb::tuple(dtypes);
   m.attr("available_pers_backend") = distinct(&multipers::persistence_provider::Backend::name);
   m.attr("available_filtration_container") = nb::make_tuple("Contiguous", "Multi_critical");
   // Four buffers publish a one-critical Slicer, five a multicritical one, even when every lifetime is one corner.

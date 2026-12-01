@@ -113,7 +113,7 @@ inline std::vector<double> scalar_slice_from_python(nb::handle input) {
                       : dtype == nb::dtype<double>()
                           ? Grade_scalar::Float64
                           : throw nb::type_error("Scalar slices require int32, int64, float32 or float64 values.");
-  return dispatch_grade_scalar(scalar, [&]<typename T>() {
+  return dispatch_input_scalar(scalar, [&]<typename T>() {
     const auto values = nb::cast<nb::ndarray<const T, nb::ndim<1>>>(buffer).view();
     std::vector<double> result(array.size());
     for (std::size_t i = 0; i < result.size(); ++i) {
@@ -377,7 +377,7 @@ inline Runtime_config config_from_kwargs(const nb::dict& kwargs, const Runtime_c
   const auto& row = *defaults.backend;
   return parse_config(nb::cast<bool>(get("is_vineyard", nb::bool_(row.vineyard))),
                       nb::cast<bool>(get("is_k_critical", nb::bool_(defaults.kcritical))),
-                      get("dtype", nb::str(scalar_name(defaults.scalar))),
+                      get("dtype", scalar_name(defaults.scalar)),
                       nb::cast<std::string>(get("col", text(row.column))),
                       nb::cast<std::string>(get("pers_backend", text(row.name))),
                       nb::cast<std::string>(get("filtration_container", nb::str(defaults.container.c_str()))));
@@ -530,7 +530,8 @@ inline void bind_slicer(nb::module_& module) {
                    })
       .def_prop_ro("dtype",
                    [](const Slicer& self) {
-                     return multipers::nanobind_utils::numpy_dtype_type(scalar_name(self.grade_view().scalar));
+                     return multipers::nanobind_utils::numpy_dtype_type(
+                         multipers::stored_grades::name(self.grade_view().scalar));
                    })
       .def_prop_ro("col_type", [](const Slicer& self) { return text(backend_row(self).column); })
       .def_prop_ro("pers_backend", [](const Slicer& self) { return text(backend_row(self).name); })

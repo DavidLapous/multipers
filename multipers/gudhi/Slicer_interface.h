@@ -22,6 +22,7 @@
 #include <gudhi/slicer_helpers.h>
 #include "interface_helper_structs.h"
 #include "Persistence_provider_interface.h"
+#include "stored_grade_dtypes.h"
 #include "nanobind_array_utils.hpp"
 #include "nanobind_object_utils.hpp"
 
@@ -47,19 +48,8 @@ inline const multipers::persistence_provider::Backend& backend_row(const Slicer&
   return multipers::persistence_provider::backend(slicer.backend_factory());
 }
 
-inline const char* scalar_name(Grade_scalar scalar) {
-  switch (scalar) {
-    case Grade_scalar::Int32:
-      return "int32";
-    case Grade_scalar::Int64:
-      return "int64";
-    case Grade_scalar::Float32:
-      return "float32";
-    case Grade_scalar::Float64:
-      return "float64";
-  }
-  throw std::invalid_argument("Unsupported grade scalar.");
-}
+// The NumPy name of a stored grade dtype.
+inline nb::str scalar_name(Grade_scalar scalar) { return text(multipers::stored_grades::name(scalar)); }
 
 inline Runtime_config parse_config(bool vine,
                                    bool kcritical,
@@ -68,15 +58,17 @@ inline Runtime_config parse_config(bool vine,
                                    std::string backend,
                                    std::string container) {
   Runtime_config result;
+  // A stored dtype must be enabled in this build; nothing falls back to another one.
   const auto name = multipers::nanobind_utils::numpy_dtype_name(dtype);
-  if (name == "int32")
-    result.scalar = Grade_scalar::Int32;
-  else if (name == "int64")
-    result.scalar = Grade_scalar::Int64;
-  else if (name == "float32")
-    result.scalar = Grade_scalar::Float32;
-  else if (name != "float64")
-    throw nb::value_error("Unimplemented slicer dtype.");
+  const auto* stored = multipers::stored_grades::find(name);
+  if (!stored) {
+    std::string expected;
+    for (const auto& row : multipers::stored_grades::dtypes)
+      expected += (expected.empty() ? "" : ", ") + std::string(row.name);
+    throw nb::value_error(
+        ("Unimplemented slicer dtype '" + name + "'; this build stores " + expected + " grades.").c_str());
+  }
+  result.scalar = stored->scalar;
   using multipers::nanobind_utils::lowercase_copy;
   namespace provider = multipers::persistence_provider;
   container = lowercase_copy(container);
@@ -232,8 +224,15 @@ inline std::vector<T> vector_from_python(nb::handle input) {
   return values;
 }
 
+// Stored grades: only the enabled dtypes of this build are instantiated (see stored_grade_dtypes.h).
 template <typename Function>
 inline decltype(auto) dispatch_grade_scalar(Grade_scalar scalar, Function&& function) {
+  return multipers::stored_grades::dispatch(scalar, std::forward<Function>(function));
+}
+
+// Input arrays keep all four dtypes, whatever this build stores; callers convert them to a stored or worker type.
+template <typename Function>
+inline decltype(auto) dispatch_input_scalar(Grade_scalar scalar, Function&& function) {
   switch (scalar) {
     case Grade_scalar::Int32:
       return function.template operator()<std::int32_t>();
@@ -244,7 +243,7 @@ inline decltype(auto) dispatch_grade_scalar(Grade_scalar scalar, Function&& func
     case Grade_scalar::Float64:
       return function.template operator()<double>();
   }
-  throw std::invalid_argument("Unsupported grade scalar.");
+  throw std::invalid_argument("Unsupported input scalar.");
 }
 
 template <typename Function>

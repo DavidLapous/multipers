@@ -13,6 +13,8 @@
 
 #include <gudhi/Slicer.h>
 
+#include "gudhi/stored_grade_dtypes.h"
+
 namespace multipers {
 
 template <typename T>
@@ -163,20 +165,12 @@ class grade_rows_view {
   Gudhi::multi_persistence::Grade_view grades_;
 };
 
+// Stored grades: only the enabled dtypes of this build are instantiated (see gudhi/stored_grade_dtypes.h).
 template <typename Func>
 decltype(auto) dispatch_slicer_grades(Gudhi::multi_persistence::Grade_view view, Func&& func) {
-  using Gudhi::multi_persistence::Grade_scalar;
-  switch (view.scalar) {
-    case Grade_scalar::Int32:
-      return std::forward<Func>(func).template operator()<std::int32_t>(grade_rows_view<std::int32_t>(view));
-    case Grade_scalar::Int64:
-      return std::forward<Func>(func).template operator()<std::int64_t>(grade_rows_view<std::int64_t>(view));
-    case Grade_scalar::Float32:
-      return std::forward<Func>(func).template operator()<float>(grade_rows_view<float>(view));
-    case Grade_scalar::Float64:
-      return std::forward<Func>(func).template operator()<double>(grade_rows_view<double>(view));
-  }
-  throw std::invalid_argument("Unsupported grade scalar.");
+  return multipers::stored_grades::dispatch(view.scalar, [&]<typename T>() -> decltype(auto) {
+    return std::forward<Func>(func).template operator()<T>(grade_rows_view<T>(view));
+  });
 }
 
 template <typename Func>

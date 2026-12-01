@@ -8,6 +8,19 @@ VALUE_TYPE_REGISTRY = {
     "float64": ("double", "np.float64", "f64"),
 }
 
+# Value type ID -> fixed GUDHI Grade_scalar tag, in canonical order: the order of the stored grade dtype rows and of
+# `available_dtype`. Generated SimplexTree and MMA IDs keep the configured VALUE_TYPES order.
+GRADE_SCALAR_TAGS = {
+    "int32": "Int32",
+    "int64": "Int64",
+    "float32": "Float32",
+    "float64": "Float64",
+}
+
+# Stored grade dtypes every build needs: int32 for coordinate (squeezed) grades, float64 for real grades, packed
+# Slicers and module approximation.
+REQUIRED_VALUE_TYPES = ("int32", "float64")
+
 # Container ID -> short name used in generated class names
 FILTRATION_CONTAINER_SHORT_NAMES = {
     "Nested_container": "Dynamic",

@@ -4,10 +4,11 @@ Persistence backends and columns select the backend rows compiled into libmultip
 Verbose C++/Python metadata is resolved from tools/codegen/_registry.py.
 """
 
-# Value type IDs
+# Value type IDs: SimplexTree, MMA and stored Slicer grade dtypes. Slicer inputs of any of the four dtypes are
+# converted to an enabled one.
 VALUE_TYPES = [
-    "int32",  # required
-    "float64",  # required for MMA
+    "int32",  # required: coordinate (squeezed) grades
+    "float64",  # required: real grades, packed Slicers and MMA
     "int64",
     "float32",
 ]

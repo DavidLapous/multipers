@@ -6,6 +6,7 @@ set(MULTIPERS_CORE_GENERATED_FILES
   "${MULTIPERS_GENERATED_ROOT}/multipers/_mma_nanobind_registry.inc"
   "${MULTIPERS_GENERATED_ROOT}/multipers/gudhi/filtrations_extern_templates.h"
   "${MULTIPERS_GENERATED_ROOT}/multipers/gudhi/persistence_backends.inc"
+  "${MULTIPERS_GENERATED_ROOT}/multipers/gudhi/stored_grade_dtypes.inc"
 )
 
 set(MULTIPERS_CODEGEN_DRIVER "${CMAKE_SOURCE_DIR}/tools/tempita_grid_gen.py")
