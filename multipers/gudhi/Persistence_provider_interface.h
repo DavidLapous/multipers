@@ -33,8 +33,6 @@ const Backend& default_backend();
 // The row selected by a case-insensitive provider name and column, and a vineyard mode. An unknown or disabled name,
 // column or mode throws std::invalid_argument naming the request; nothing falls back to another row.
 const Backend& backend(std::string_view name, std::string_view column, bool vineyard);
-// Throws std::invalid_argument naming a column that no enabled row has (case-insensitive).
-void require_column(std::string_view column);
 // The row whose factory a worker carries. A factory outside these rows (e.g. a GUDHI default factory instantiated by
 // another image) throws std::invalid_argument.
 const Backend& backend(Backend_factory factory);

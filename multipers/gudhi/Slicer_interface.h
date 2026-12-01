@@ -80,8 +80,7 @@ inline Runtime_config parse_config(bool vine,
   using multipers::nanobind_utils::lowercase_copy;
   namespace provider = multipers::persistence_provider;
   container = lowercase_copy(container);
-  provider::require_column(column);
-  // Provider name, vineyard mode and column select one enabled row; nothing falls back to another.
+  // Provider name, vineyard mode and column select one enabled row, or fail naming the request; nothing falls back.
   result.backend = &provider::backend(backend, column, vine);
   if (container == "contiguous" || container == "flat" || container == "flat_container")
     result.container = "Contiguous";

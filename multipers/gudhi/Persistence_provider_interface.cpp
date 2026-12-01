@@ -74,15 +74,15 @@ std::string lowercase(std::string_view name) {
   return result;
 }
 
-// E.g. "'matrix', 'clement', 'graph' or 'gudhicohomology'": the distinct enabled values of a field, in display order.
-std::string listing(std::string_view Backend::* field, bool lower) {
-  std::vector<std::string_view> values;
+// "'matrix', 'clement', 'graph' or 'gudhicohomology'": the distinct enabled names, in display order.
+std::string name_listing() {
+  std::vector<std::string_view> names;
   for (const auto& row : rows)
-    if (std::ranges::find(values, row.*field) == values.end()) values.push_back(row.*field);
+    if (std::ranges::find(names, row.name) == names.end()) names.push_back(row.name);
   std::string result;
-  for (std::size_t i = 0; i < values.size(); ++i) {
-    if (i) result += i + 1 == values.size() ? " or " : ", ";
-    result += "'" + (lower ? lowercase(values[i]) : std::string(values[i])) + "'";
+  for (std::size_t i = 0; i < names.size(); ++i) {
+    if (i) result += i + 1 == names.size() ? " or " : ", ";
+    result += "'" + lowercase(names[i]) + "'";
   }
   return result;
 }
@@ -107,8 +107,8 @@ const Backend& backend(std::string_view name, std::string_view column, bool vine
     if (same_name(row.column, column)) return row;
   }
   if (!named)
-    throw std::invalid_argument("Unknown persistence backend '" + std::string(name) + "'; expected " +
-                                listing(&Backend::name, true) + " (case-insensitive).");
+    throw std::invalid_argument("Unknown persistence backend '" + std::string(name) + "'; expected " + name_listing() +
+                                " (case-insensitive).");
   const std::string display(named->name);
   if (!moded)
     throw std::invalid_argument(vineyard ? display + " does not support vineyards; pass vineyard=False."
@@ -119,13 +119,6 @@ const Backend& backend(std::string_view name, std::string_view column, bool vine
       columns += (columns.empty() ? "" : ", ") + std::string(row.column);
   throw std::invalid_argument(display + (vineyard ? " with" : " without") + " vineyard persistence does not support '" +
                               std::string(column) + "' columns in this build; expected " + columns + ".");
-}
-
-void require_column(std::string_view column) {
-  for (const auto& row : rows)
-    if (same_name(row.column, column)) return;
-  throw std::invalid_argument("Unimplemented slicer column policy '" + std::string(column) + "'; expected " +
-                              listing(&Backend::column, false) + " (case-insensitive).");
 }
 
 const Backend& backend(Backend_factory factory) {
