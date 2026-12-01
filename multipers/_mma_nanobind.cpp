@@ -1,4 +1,7 @@
+#include <cmath>
 #include <cstdint>
+#include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -15,6 +18,7 @@
 
 #include "gudhi/Module_interface.h"
 #include "gudhi/summand_interface.h"
+#include "gudhi/module_corners.hpp"
 #include "nanobind_mma_registry_helpers.hpp"
 #include "nanobind_object_utils.hpp"
 
@@ -50,6 +54,20 @@ void bind_summand_class(nb::module_& m) {
            })
       .def_prop_ro("num_parameters", &Summand::get_number_of_parameters)
       .def_prop_ro("degree", &Summand::get_dimension)
+      .def_prop_ro("upper_open", &Summand::is_upper_open)
+      .def(
+          "contains",
+          [](const Summand& self, multipers::CpuCornerIndexArray<T> point) {
+            nb::gil_scoped_release release;
+            if (point.shape(0) != static_cast<std::size_t>(self.get_number_of_parameters()))
+              throw std::invalid_argument("Point must have num_parameters coordinates.");
+            multipers::check_corner_alignment(point);
+            for (std::size_t p = 0; p < point.shape(0); ++p)
+              if (std::isnan(static_cast<double>(point.data()[p])))
+                throw std::invalid_argument("Point must not contain NaN.");
+            return self.contains_point(point.data(), point.data() + point.shape(0));
+          },
+          "point"_a.noconvert())
       .def("get_birth_list",
            [](const Summand& self) { return Gudhi::multi_persistence::compute_flat_corners<T>(self.get_upset()); })
       .def("get_death_list",
@@ -75,7 +93,7 @@ void bind_summand_class(nb::module_& m) {
                nb::gil_scoped_release release;
                buffer_size = get_serialization_size_of(self);
                buffer = new char[buffer_size];
-               const char *end = serialize_value_to_char_buffer(self, buffer);
+               const char* end = serialize_value_to_char_buffer(self, buffer);
                if (static_cast<std::size_t>(end - buffer) != buffer_size)
                  throw std::runtime_error("Invalid summand serialization.");
              }
@@ -233,6 +251,36 @@ void bind_module_class(nb::module_& m) {
           .def("get_bounds", &Module::compute_bounds)
           .def("get_filtration_values", &Module::get_flat_filtration_values, "unique"_a = true)
           .def("get_dimensions", &Module::get_all_dimension)
+          .def(
+              "contains",
+              [](const Module& self, multipers::CpuCornerArray<T> points) {
+                const auto n = points.shape(0), p = points.shape(1);
+                const auto count = static_cast<std::size_t>(self.size());
+                if (p != static_cast<std::size_t>(self.get_number_of_parameters()))
+                  throw std::invalid_argument("Points must have shape (n, num_parameters).");
+                if (count && n > std::numeric_limits<std::size_t>::max() / count)
+                  throw std::length_error("Membership array is too large.");
+                multipers::check_corner_alignment(points);
+                const auto size = n * count;
+                std::unique_ptr<bool[]> result(size ? new bool[size] : nullptr);
+                {
+                  nb::gil_scoped_release release;
+                  for (std::size_t i = 0; i < n; ++i) {
+                    for (std::size_t j = 0; j < p; ++j)
+                      if (std::isnan(static_cast<double>(points.data()[i * p + j])))
+                        throw std::invalid_argument("Points must not contain NaN.");
+                    for (std::size_t j = 0; j < count; ++j)
+                      result[i * count + j] =
+                          self.get_summand(j).contains_point(points.data() + i * p, points.data() + (i + 1) * p);
+                  }
+                }
+                if (!size) return nb::ndarray<nb::numpy, bool>(nullptr, {n, count});
+                auto* data = result.get();
+                nb::capsule owner(data, [](void* pointer) noexcept { delete[] static_cast<bool*>(pointer); });
+                result.release();
+                return nb::ndarray<nb::numpy, bool>(data, {n, count}, owner);
+              },
+              "points"_a.noconvert())
           .def("merge", nb::overload_cast<const Module&>(&Module::merge))
           .def("merge", nb::overload_cast<const Module&, int>(&Module::merge))
           .def("_add_mmas", nb::overload_cast<nb::iterable>(&Module::merge))  // rename this also as 'merge'?
@@ -271,6 +319,26 @@ void bind_module_class(nb::module_& m) {
           });
 
   bind_float_module_methods<Desc>(module_cls);
+  if constexpr (Desc::is_float) {
+    module_cls.def_static("_from_corners",
+                          &multipers::module_from_corners<T, std::int32_t>,
+                          "births"_a.noconvert(),
+                          "deaths"_a.noconvert(),
+                          "birth_offsets"_a.noconvert(),
+                          "death_offsets"_a.noconvert(),
+                          "degrees"_a.noconvert(),
+                          "upper_open"_a = false,
+                          "box"_a.noconvert() = nb::none());
+    module_cls.def_static("_from_corners",
+                          &multipers::module_from_corners<T, std::int64_t>,
+                          "births"_a.noconvert(),
+                          "deaths"_a.noconvert(),
+                          "birth_offsets"_a.noconvert(),
+                          "death_offsets"_a.noconvert(),
+                          "degrees"_a.noconvert(),
+                          "upper_open"_a = false,
+                          "box"_a.noconvert() = nb::none());
+  }
 
   std::string range_name = std::string("_SummandByDimensionRange_") + std::string(Desc::short_name);
   std::string range_it_name = std::string("_SummandByDimensionIt_") + std::string(Desc::short_name);

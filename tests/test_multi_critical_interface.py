@@ -1,3 +1,4 @@
+import pickle
 import warnings
 import sys
 
@@ -72,6 +73,51 @@ def small_slicer(request):
     if request.param == "core_delaunay":
         return request.param, _small_core_delaunay_slicer()
     return request.param, _small_degree_rips_slicer()
+
+
+def test_degree_rips_slicer_stores_explicit_contiguous_corners():
+    points = np.asarray([[0.0, 0.0], [1.0, 0.0], [3.0, 0.0]])
+    st = DegreeRips(points=points, ks=[0, 1, 2, 4])
+    assert st.filtration_container == "Flat"
+
+    slicer = mp.Slicer(st)
+    assert slicer.filtration_container == "Contiguous"
+    assert slicer.is_kcritical
+    np.testing.assert_array_equal(slicer.get_dimensions(), [0, 0, 0, 1, 1])
+    assert [b.tolist() for b in slicer.get_boundaries()] == [[], [], [], [0, 1], [1, 2]]
+    cells = [
+        [[0, 3], [1, 2], [3, 0]],
+        [[0, 3], [1, 2], [2, 1], [3, 0]],
+        [[0, 3], [2, 2], [3, 0]],
+        [[1, 2], [3, 0]],
+        [[2, 2], [3, 0]],
+    ]
+    indptr, grades = slicer.get_filtrations(packed=True)
+    np.testing.assert_array_equal(indptr, [0, 3, 7, 10, 12, 14])
+    np.testing.assert_array_equal(grades, np.concatenate(cells))
+    # Degree labels are the reversed negated ks, so degree coordinates only decode through the grid.
+    radius_grid, degree_grid = slicer.filtration_grid
+    np.testing.assert_array_equal(radius_grid, [0.0, 1.0, 2.0])
+    np.testing.assert_array_equal(degree_grid, [-4.0, -2.0, -1.0, 0.0])
+
+    physical = slicer.unsqueeze()
+    assert physical.filtration_container == "Contiguous"
+    physical_cells = [
+        [[0, 0], [1, -1], [np.inf, -4]],
+        [[0, 0], [1, -1], [2, -2], [np.inf, -4]],
+        [[0, 0], [2, -1], [np.inf, -4]],
+        [[1, -1], [np.inf, -4]],
+        [[2, -1], [np.inf, -4]],
+    ]
+    physical_indptr, physical_grades = physical.get_filtrations(packed=True)
+    np.testing.assert_array_equal(physical_indptr, indptr)
+    np.testing.assert_array_equal(physical_grades, np.concatenate(physical_cells))
+
+    restored = pickle.loads(pickle.dumps(slicer))
+    assert restored == slicer
+    assert restored.filtration_container == "Contiguous"
+    for restored_axis, axis in zip(restored.filtration_grid, slicer.filtration_grid):
+        np.testing.assert_array_equal(restored_axis, axis)
 
 
 def test_one_criticalify_keeps_input_dimensions_small(small_slicer):

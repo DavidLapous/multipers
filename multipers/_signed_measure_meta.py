@@ -5,7 +5,7 @@ import numpy as np
 import time
 
 from multipers.array_api import api_from_tensors
-from multipers.grids import compute_grid, sms_in_grid
+from multipers.grids import compute_grid, evaluate_in_grid, sms_in_grid
 from multipers.point_measure import clean_sms, zero_out_sms
 from multipers.simplex_tree_multi import (
     SimplexTreeMulti_type,
@@ -127,13 +127,6 @@ def signed_measure(
             "num_collapses is deprecated. reduce the complex before this function."
         )
     ## TODO : add timings in verbose
-    if len(filtered_complex) == 0:
-        return [
-            (
-                np.empty((0, 2), dtype=filtered_complex.dtype),
-                np.empty(shape=(0,), dtype=int),
-            )
-        ]
     if grid_conversion is not None:
         grid = tuple(f for f in grid_conversion)
         raise DeprecationWarning(
@@ -164,7 +157,9 @@ def signed_measure(
             np.asarray([filtered_complex.minpres_degree], dtype=int),
         )
     ):
-        raise ValueError("Cannot change degree of an already minimal-presentation slicer.")
+        raise ValueError(
+            "Cannot change degree of an already minimal-presentation slicer."
+        )
     if None in degrees:
         if len(degrees) != 1:
             raise ValueError(
@@ -193,13 +188,17 @@ def signed_measure(
             f"Invalid invariant {invariant!r}. Expected one of {sorted(valid_invariants)}."
         )
 
-    if plot and filtered_complex.num_parameters != 2:
-        raise ValueError(
-            f"Can only plot 2d measures. Got {filtered_complex.num_parameters=}."
-        )
+    num_parameters = filtered_complex.num_parameters
+    retained_grid = filtered_complex.filtration_grid
+    if num_parameters == 0 and retained_grid is not None:
+        num_parameters = len(retained_grid)
+    if plot and num_parameters != 2:
+        raise ValueError(f"Can only plot 2d measures. Got {num_parameters=}.")
 
     if grid is None:
-        if not filtered_complex.is_squeezed:
+        if retained_grid is not None and len(filtered_complex) == 0:
+            grid = retained_grid
+        elif not filtered_complex.is_squeezed:
             grid = compute_grid(
                 filtered_complex, strategy=grid_strategy, **infer_grid_kwargs
             )
@@ -208,7 +207,6 @@ def signed_measure(
     else:
         grid = tuple(grid)
 
-    num_parameters = filtered_complex.num_parameters
     if num_parameters != len(grid):
         raise ValueError(
             "Number of parameter do not coincide. "
@@ -218,25 +216,48 @@ def signed_measure(
     if mass_default is None:
         pass
     elif isinstance(mass_default, str):
-        if mass_default == "auto":
+        if mass_default == "auto" and len(filtered_complex) == 0:
+            # A zero measure has no mass boundary and needs no grid extrema.
+            mass_default = None
+        elif mass_default == "auto":
             api = api_from_tensors(*grid)
             mass_default = api.asnumpy(
                 api.stack([1.1 * api.max(f) - 0.1 * api.min(f) for f in grid])
             )
         elif mass_default == "inf":
-            mass_default = np.array([np.inf] * filtered_complex.num_parameters)
+            mass_default = np.array([np.inf] * num_parameters)
         else:
             raise NotImplementedError
     else:
         mass_default = np.asarray(mass_default)
-        if (
-            mass_default.ndim != 1
-            or mass_default.shape[0] != filtered_complex.num_parameters
-        ):
+        if mass_default.ndim != 1 or mass_default.shape[0] != num_parameters:
             raise ValueError(
                 "`mass_default` must be a 1D array with one value per parameter. "
-                f"Got shape {mass_default.shape} for {filtered_complex.num_parameters} parameters."
+                f"Got shape {mass_default.shape} for {num_parameters} parameters."
             )
+
+    if len(filtered_complex) == 0:
+        rank_measure = invariant is not None and (
+            "rank" in invariant or "hook" in invariant or "rectangle" in invariant
+        )
+        width = num_parameters * (2 if rank_measure else 1)
+        sms = [
+            (
+                np.empty((0, width), dtype=filtered_complex.dtype),
+                np.empty(0, dtype=int),
+            )
+            for _ in degrees
+        ]
+        if len(grid) and not coordinate_measure:
+            decode_grid = tuple(grid) * (2 if rank_measure else 1)
+            sms = tuple(
+                (
+                    evaluate_in_grid(np.asarray(points, dtype=np.int64), decode_grid),
+                    weights,
+                )
+                for points, weights in sms
+            )
+        return sms
 
     if not filtered_complex.is_squeezed:
         if verbose:

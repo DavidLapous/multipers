@@ -42,11 +42,11 @@ muphasa_interface_output<index_type> muphasa_minpres_interface(const muphasa_int
 
 namespace multipers {
 
-template <typename contiguous_slicer_type>
-contiguous_i32_complex muphasa_minpres_contiguous_interface(contiguous_slicer_type& input,
-                                                            int degree,
-                                                            bool full_resolution = false,
-                                                            bool verbose_output = false);
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex muphasa_minpres_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& input,
+    int degree,
+    bool full_resolution = false,
+    bool verbose_output = false);
 
 }  // namespace multipers
 #endif
@@ -219,9 +219,9 @@ inline void require_provably_free_matrix(Matrix& matrix, const std::string& op) 
   }
   std::sort(pivots.begin(), pivots.end());
   if (std::adjacent_find(pivots.begin(), pivots.end()) != pivots.end()) {
-    throw std::invalid_argument(
-        "Muphasa " + op + " is only bound when the result is provably free; non-free presentations are not yet "
-        "bound.");
+    throw std::invalid_argument("Muphasa " + op +
+                                " is only bound when the result is provably free; non-free presentations are not yet "
+                                "bound.");
   }
 }
 
@@ -275,10 +275,10 @@ Matrix build_morphism_matrix(const muphasa_interface_input<index_type>& source,
 
 template <typename index_type>
 raw_result compute_free_morphism_op(const muphasa_interface_input<index_type>& source,
-                                     const muphasa_interface_input<index_type>& target,
-                                     const packed_morphism_columns& columns,
-                                     int degree,
-                                     const std::string& op) {
+                                    const muphasa_interface_input<index_type>& target,
+                                    const packed_morphism_columns& columns,
+                                    int degree,
+                                    const std::string& op) {
   const std::size_t source_rel_begin = first_index_of_dimension(source.dimensions, degree + 1);
   const std::size_t source_rel_end = first_index_of_dimension(source.dimensions, degree + 2);
   const std::size_t target_rel_begin = first_index_of_dimension(target.dimensions, degree + 1);
@@ -455,57 +455,44 @@ muphasa_interface_output<index_type> convert_raw_to_output(raw_result raw, int d
   return out;
 }
 
-template <typename index_type, typename contiguous_slicer_type>
-muphasa_interface_input<index_type> convert_contiguous_slicer_to_input(contiguous_slicer_type& slicer) {
-  muphasa_interface_input<index_type> input;
-
+template <typename index_type>
+muphasa_interface_input<index_type> convert_contiguous_slicer_to_input(const Gudhi::multi_persistence::Slicer& slicer) {
   const auto dimensions = slicer.get_dimensions();
-  const auto& boundaries = slicer.get_boundaries();
-  auto& filtrations = slicer.get_filtration_values();
-  const std::size_t num_generators = dimensions.size();
-
-  if (boundaries.size() != num_generators || filtrations.size() != num_generators) {
-    throw std::invalid_argument("Invalid slicer content: sizes of filtrations, boundaries and dimensions differ.");
-  }
+  const auto encoding = slicer.grade_view().encoding;
   if (!std::is_sorted(dimensions.begin(), dimensions.end())) {
     throw std::invalid_argument("Dimensions are expected to be sorted in non-decreasing order.");
   }
-
-  input.dimensions = dimensions;
-  input.boundaries.resize(num_generators);
-  input.filtration_values.resize(num_generators);
-
-  for (std::size_t i = 0; i < num_generators; ++i) {
-    if (filtrations[i].num_generators() != 1) {
-      throw std::invalid_argument("Muphasa contiguous bridge expects 1-critical contiguous slicers.");
-    }
-    if (i == 0) {
-      input.num_parameters = filtrations[i].num_parameters();
-    } else if (input.num_parameters != filtrations[i].num_parameters()) {
-      throw std::invalid_argument("Muphasa contiguous bridge got inconsistent filtration arities.");
-    }
-
-    input.filtration_values[i].reserve(input.num_parameters);
-    for (std::size_t p = 0; p < input.num_parameters; ++p) {
-      input.filtration_values[i].push_back(filtrations[i](0, p));
-    }
-
-    input.boundaries[i].reserve(boundaries[i].size());
-    for (const auto idx : boundaries[i]) {
-      if (idx >= num_generators) {
-        throw std::invalid_argument("Invalid slicer content: boundary index out of range.");
+  return dispatch_slicer_grades(slicer, [&]<typename T>(const auto& filtrations) {
+    muphasa_interface_input<index_type> input;
+    input.num_parameters = slicer.get_number_of_parameters();
+    input.dimensions.assign(dimensions.begin(), dimensions.end());
+    input.boundaries.resize(dimensions.size());
+    input.filtration_values.resize(dimensions.size());
+    for (std::size_t i = 0; i < dimensions.size(); ++i) {
+      if (filtrations[i].num_generators() != 1) {
+        throw std::invalid_argument("Muphasa bridge expects 1-critical slicers.");
       }
+      input.filtration_values[i].reserve(input.num_parameters);
       for (std::size_t p = 0; p < input.num_parameters; ++p) {
-        if (filtrations[i](0, p) < filtrations[idx](0, p)) {
-          throw std::invalid_argument(
-              "Muphasa backend expects filtration values to be non-decreasing along boundaries.");
-        }
+        input.filtration_values[i].push_back(checked_provider_int64(filtrations[i](0, p), encoding));
       }
-      input.boundaries[i].push_back(static_cast<index_type>(idx));
+      const auto boundary = slicer.get_boundary(i);
+      input.boundaries[i].reserve(boundary.size());
+      for (const auto idx : boundary) {
+        if (idx >= dimensions.size()) {
+          throw std::invalid_argument("Invalid slicer content: boundary index out of range.");
+        }
+        for (std::size_t p = 0; p < input.num_parameters; ++p) {
+          if (input.filtration_values[i][p] < checked_provider_int64(filtrations[idx](0, p), encoding)) {
+            throw std::invalid_argument(
+                "Muphasa backend expects filtration values to be non-decreasing along boundaries.");
+          }
+        }
+        input.boundaries[i].push_back(static_cast<index_type>(idx));
+      }
     }
-  }
-
-  return input;
+    return input;
+  });
 }
 
 }  // namespace muphasa_detail
@@ -540,14 +527,14 @@ muphasa_interface_output<index_type> muphasa_minpres_interface(const muphasa_int
   return muphasa_detail::convert_raw_to_output<index_type>(std::move(raw), degree);
 }
 
-template <typename contiguous_slicer_type>
-inline contiguous_i32_complex muphasa_minpres_contiguous_interface(contiguous_slicer_type& input,
-                                                                   int degree,
-                                                                   bool full_resolution,
-                                                                   bool verbose_output) {
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex muphasa_minpres_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& input,
+    int degree,
+    bool full_resolution,
+    bool verbose_output) {
   auto converted_input = muphasa_detail::convert_contiguous_slicer_to_input<int>(input);
   auto out = muphasa_minpres_interface<int>(converted_input, degree, full_resolution, verbose_output);
-  return build_contiguous_i32_slicer_from_output<int>(out.filtration_values, out.boundaries, out.dimensions);
+  return build_contiguous_i64_slicer_from_output<int>(out.filtration_values, out.boundaries, out.dimensions);
 }
 
 }  // namespace multipers
@@ -571,8 +558,8 @@ muphasa_interface_output<index_type> muphasa_minpres_interface(const muphasa_int
 }
 
 #if !MULTIPERS_DISABLE_MUPHASA_INTERFACE
-template <typename contiguous_slicer_type>
-inline contiguous_i32_complex muphasa_minpres_contiguous_interface(contiguous_slicer_type&, int, bool, bool) {
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex
+muphasa_minpres_contiguous_interface(const Gudhi::multi_persistence::Slicer&, int, bool, bool) {
   throw_muphasa_interface_unavailable();
 }
 #endif

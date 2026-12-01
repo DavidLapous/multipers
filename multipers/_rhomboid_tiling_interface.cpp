@@ -17,17 +17,14 @@ using namespace nb::literals;
 #if !MULTIPERS_DISABLE_RHOMBOID_TILING_INTERFACE
 namespace mprt {
 
-using CanonicalWrapper = multipers::nanobind_helpers::canonical_contiguous_f64_slicer_wrapper;
-
-inline nb::object numpy_float64() { return nb::module_::import_("numpy").attr("float64"); }
-
 nb::object rhomboid_tiling_to_slicer_for_target(nb::object target,
                                                 const multipers::rhomboid_tiling_interface_input<int>& input,
                                                 int k_max,
                                                 int degree,
                                                 bool verbose) {
+  (void)multipers::nanobind_helpers::cast_slicer(target);
   auto complex = multipers::rhomboid_tiling_to_contiguous_slicer_interface<int>(input, k_max, degree, verbose);
-  return multipers::nanobind_helpers::build_canonical_contiguous_f64_slicer_object_from_complex(target, complex);
+  return multipers::nanobind_helpers::build_slicer_object_from_complex(target, std::move(complex));
 }
 
 }  // namespace mprt
@@ -40,7 +37,8 @@ NB_MODULE(_rhomboid_tiling_interface, m) {
   m.def("require", [available]() {
     if (!available()) {
       throw std::runtime_error(
-          "rhomboid_tiling interface is not available in this build. Rebuild multipers with rhomboid_tiling support to enable this backend.");
+          "rhomboid_tiling interface is not available in this build. Rebuild multipers with rhomboid_tiling support to "
+          "enable this backend.");
     }
   });
 
@@ -52,11 +50,7 @@ NB_MODULE(_rhomboid_tiling_interface, m) {
 #else
         multipers::rhomboid_tiling_interface_input<int> input;
         input.points = nb::cast<std::vector<std::vector<double> > >(point_cloud);
-        return multipers::nanobind_helpers::run_with_canonical_contiguous_f64_slicer_output(
-            slicer,
-            [&](const nb::object& target) {
-              return mprt::rhomboid_tiling_to_slicer_for_target(target, input, k_max, degree, verbose);
-            });
+        return mprt::rhomboid_tiling_to_slicer_for_target(slicer, input, k_max, degree, verbose);
 #endif
       },
       "slicer"_a,

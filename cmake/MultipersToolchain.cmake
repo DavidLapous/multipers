@@ -19,7 +19,7 @@ if(DEFINED ENV{CONDA_PREFIX})
       "$ENV{CONDA_PREFIX}/Library/include/eigen3"
   )
     if(IS_DIRECTORY "${_multipers_conda_include}")
-      target_include_directories(multipers_project_options INTERFACE "${_multipers_conda_include}")
+      target_include_directories(multipers_project_options SYSTEM INTERFACE "${_multipers_conda_include}")
     endif()
   endforeach()
 endif()

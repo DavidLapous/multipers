@@ -37,37 +37,38 @@ struct persistence_algebra_interface_output {
 
 inline bool persistence_algebra_interface_available();
 
-template <typename contiguous_slicer_type>
-contiguous_f64_complex persistence_algebra_minpres_contiguous_interface(contiguous_slicer_type& input,
-                                                                        int degree,
-                                                                        bool full_resolution = true);
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_minpres_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& input,
+    int degree,
+    bool full_resolution = true);
 
-template <typename contiguous_slicer_type>
-contiguous_f64_complex persistence_algebra_death_curve_contiguous_interface(contiguous_slicer_type& input, int degree);
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_death_curve_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& input,
+    int degree);
 
-template <typename contiguous_slicer_type>
-contiguous_f64_complex persistence_algebra_kernel_contiguous_interface(contiguous_slicer_type& source,
-                                                                       contiguous_slicer_type& target,
-                                                                       const packed_morphism_columns& columns,
-                                                                       int degree);
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_kernel_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& source,
+    const Gudhi::multi_persistence::Slicer& target,
+    const packed_morphism_columns& columns,
+    int degree);
 
-template <typename contiguous_slicer_type>
-contiguous_f64_complex persistence_algebra_image_contiguous_interface(contiguous_slicer_type& source,
-                                                                      contiguous_slicer_type& target,
-                                                                      const packed_morphism_columns& columns,
-                                                                      int degree);
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_image_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& source,
+    const Gudhi::multi_persistence::Slicer& target,
+    const packed_morphism_columns& columns,
+    int degree);
 
-template <typename contiguous_slicer_type>
-contiguous_f64_complex persistence_algebra_cokernel_contiguous_interface(contiguous_slicer_type& source,
-                                                                         contiguous_slicer_type& target,
-                                                                         const packed_morphism_columns& columns,
-                                                                         int degree);
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_cokernel_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& source,
+    const Gudhi::multi_persistence::Slicer& target,
+    const packed_morphism_columns& columns,
+    int degree);
 
-template <typename contiguous_slicer_type>
-contiguous_f64_complex persistence_algebra_coimage_contiguous_interface(contiguous_slicer_type& source,
-                                                                        contiguous_slicer_type& target,
-                                                                        const packed_morphism_columns& columns,
-                                                                        int degree);
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_coimage_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& source,
+    const Gudhi::multi_persistence::Slicer& target,
+    const packed_morphism_columns& columns,
+    int degree);
 
 }  // namespace multipers
 
@@ -91,21 +92,22 @@ using pa_degree = graded_linalg::r2degree;
 using pa_matrix = graded_linalg::R2GradedSparseMatrix<pa_index>;
 using pa_resolution = graded_linalg::R2Resolution<pa_index>;
 
-inline std::size_t first_index_of_dimension(const std::vector<int>& dimensions, int dim) {
+inline std::size_t first_index_of_dimension(std::span<const Gudhi::multi_persistence::Chain_dimension> dimensions,
+                                            int dim) {
   return static_cast<std::size_t>(std::lower_bound(dimensions.begin(), dimensions.end(), dim) - dimensions.begin());
 }
 
 template <typename filtration_type>
-inline pa_degree to_pa_degree(const filtration_type& filtration) {
+inline pa_degree to_pa_degree(const filtration_type& filtration, Gudhi::multi_persistence::Grade_encoding encoding) {
   if (filtration.num_parameters() != 2 || filtration.num_generators() != 1) {
     throw std::invalid_argument(
         "Persistence-Algebra bridge expects 1-critical contiguous slicers with exactly 2 filtration parameters.");
   }
-  return {filtration(0, 0), filtration(0, 1)};
+  return {checked_provider_double(filtration(0, 0), encoding), checked_provider_double(filtration(0, 1), encoding)};
 }
 
-template <typename source_index_type>
-inline std::vector<pa_index> local_boundary(const std::vector<source_index_type>& boundary,
+template <typename Boundary>
+inline std::vector<pa_index> local_boundary(const Boundary& boundary,
                                             std::size_t row_begin,
                                             std::size_t row_end,
                                             std::size_t column) {
@@ -128,36 +130,32 @@ inline std::vector<pa_index> local_boundary(const std::vector<source_index_type>
   return out;
 }
 
-template <typename contiguous_slicer_type>
-inline pa_matrix build_boundary_matrix(contiguous_slicer_type& slicer, int col_dimension) {
+inline pa_matrix build_boundary_matrix(const Gudhi::multi_persistence::Slicer& slicer, int col_dimension) {
   const auto dimensions = slicer.get_dimensions();
-  const auto& boundaries = slicer.get_boundaries();
-  auto& filtrations = slicer.get_filtration_values();
-
+  const auto encoding = slicer.grade_view().encoding;
   const std::size_t row_begin = first_index_of_dimension(dimensions, col_dimension - 1);
   const std::size_t row_end = first_index_of_dimension(dimensions, col_dimension);
   const std::size_t col_begin = row_end;
   const std::size_t col_end = first_index_of_dimension(dimensions, col_dimension + 1);
-
-  graded_linalg::array<pa_index> data(col_end - col_begin);
-  std::vector<pa_degree> col_degrees;
-  std::vector<pa_degree> row_degrees;
-  col_degrees.reserve(col_end - col_begin);
-  row_degrees.reserve(row_end - row_begin);
-
-  for (std::size_t i = row_begin; i < row_end; ++i) {
-    row_degrees.push_back(to_pa_degree(filtrations[i]));
-  }
-  for (std::size_t i = col_begin; i < col_end; ++i) {
-    data[i - col_begin] = local_boundary(boundaries[i], row_begin, row_end, i - col_begin);
-    col_degrees.push_back(to_pa_degree(filtrations[i]));
-  }
-
-  return pa_matrix(static_cast<pa_index>(col_end - col_begin),
-                   static_cast<pa_index>(row_end - row_begin),
-                   data,
-                   std::move(col_degrees),
-                   std::move(row_degrees));
+  return dispatch_slicer_grades(slicer, [&]<typename T>(const auto& filtrations) {
+    graded_linalg::array<pa_index> data(col_end - col_begin);
+    std::vector<pa_degree> col_degrees;
+    std::vector<pa_degree> row_degrees;
+    col_degrees.reserve(col_end - col_begin);
+    row_degrees.reserve(row_end - row_begin);
+    for (std::size_t i = row_begin; i < row_end; ++i) {
+      row_degrees.push_back(to_pa_degree(filtrations[i], encoding));
+    }
+    for (std::size_t i = col_begin; i < col_end; ++i) {
+      data[i - col_begin] = local_boundary(slicer.get_boundary(i), row_begin, row_end, i - col_begin);
+      col_degrees.push_back(to_pa_degree(filtrations[i], encoding));
+    }
+    return pa_matrix(static_cast<pa_index>(col_end - col_begin),
+                     static_cast<pa_index>(row_end - row_begin),
+                     data,
+                     std::move(col_degrees),
+                     std::move(row_degrees));
+  });
 }
 
 template <typename index_type>
@@ -386,8 +384,7 @@ inline pa_matrix finalize_minimize(pa_matrix matrix) {
   return matrix;
 }
 
-template <typename contiguous_slicer_type>
-inline pa_matrix build_minimal_presentation(contiguous_slicer_type& slicer, int degree) {
+inline pa_matrix build_minimal_presentation(const Gudhi::multi_persistence::Slicer& slicer, int degree) {
   if (degree < 0) {
     throw std::invalid_argument("Persistence-Algebra interface expects a non-negative homological degree.");
   }
@@ -420,8 +417,7 @@ inline pa_matrix build_minimal_presentation(contiguous_slicer_type& slicer, int 
   return kernel_presentation;
 }
 
-template <typename contiguous_slicer_type>
-inline pa_matrix build_module_presentation(contiguous_slicer_type& slicer, int degree) {
+inline pa_matrix build_module_presentation(const Gudhi::multi_persistence::Slicer& slicer, int degree) {
   if (degree < 0) {
     throw std::invalid_argument("Persistence-Algebra interface expects a non-negative degree.");
   }
@@ -430,12 +426,13 @@ inline pa_matrix build_module_presentation(contiguous_slicer_type& slicer, int d
   return presentation;
 }
 
-template <typename contiguous_slicer_type, typename Fn>
-inline contiguous_f64_complex algebra_operation(contiguous_slicer_type& source,
-                                                contiguous_slicer_type& target,
-                                                const packed_morphism_columns& columns,
-                                                int degree,
-                                                Fn&& fn) {
+template <typename Fn>
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex algebra_operation(
+    const Gudhi::multi_persistence::Slicer& source,
+    const Gudhi::multi_persistence::Slicer& target,
+    const packed_morphism_columns& columns,
+    int degree,
+    Fn&& fn) {
   auto source_presentation = build_module_presentation(source, degree);
   auto target_presentation = build_module_presentation(target, degree);
   // CSR entries refer to the caller's bases, not the canonical PA ordering.
@@ -450,19 +447,19 @@ inline contiguous_f64_complex algebra_operation(contiguous_slicer_type& source,
 
 }  // namespace persistence_algebra_detail
 
-template <typename contiguous_slicer_type>
-inline contiguous_f64_complex persistence_algebra_minpres_contiguous_interface(contiguous_slicer_type& input,
-                                                                               int degree,
-                                                                               bool full_resolution) {
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_minpres_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& input,
+    int degree,
+    bool full_resolution) {
   auto presentation = persistence_algebra_detail::build_minimal_presentation(input, degree);
   auto out =
       persistence_algebra_detail::convert_minpres_to_output<int>(std::move(presentation), degree, full_resolution);
   return build_contiguous_f64_slicer_from_output<int>(out.filtration_values, out.boundaries, out.dimensions);
 }
 
-template <typename contiguous_slicer_type>
-inline contiguous_f64_complex persistence_algebra_death_curve_contiguous_interface(contiguous_slicer_type& input,
-                                                                                   int degree) {
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_death_curve_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& input,
+    int degree) {
   auto presentation = persistence_algebra_detail::build_boundary_matrix(input, degree + 1);
   presentation.sort_columns_lexicographically();
   presentation.sort_rows_lexicographically();
@@ -488,11 +485,11 @@ inline contiguous_f64_complex persistence_algebra_death_curve_contiguous_interfa
   return build_contiguous_f64_slicer_from_output<int>(out.filtration_values, out.boundaries, out.dimensions);
 }
 
-template <typename contiguous_slicer_type>
-inline contiguous_f64_complex persistence_algebra_kernel_contiguous_interface(contiguous_slicer_type& source,
-                                                                              contiguous_slicer_type& target,
-                                                                              const packed_morphism_columns& columns,
-                                                                              int degree) {
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_kernel_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& source,
+    const Gudhi::multi_persistence::Slicer& target,
+    const packed_morphism_columns& columns,
+    int degree) {
   return persistence_algebra_detail::algebra_operation(
       source, target, columns, degree, [](auto& source_presentation, auto& target_presentation, auto& morphism) {
         auto zero = persistence_algebra_detail::empty_submodule(target_presentation);
@@ -501,22 +498,22 @@ inline contiguous_f64_complex persistence_algebra_kernel_contiguous_interface(co
       });
 }
 
-template <typename contiguous_slicer_type>
-inline contiguous_f64_complex persistence_algebra_image_contiguous_interface(contiguous_slicer_type& source,
-                                                                             contiguous_slicer_type& target,
-                                                                             const packed_morphism_columns& columns,
-                                                                             int degree) {
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_image_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& source,
+    const Gudhi::multi_persistence::Slicer& target,
+    const packed_morphism_columns& columns,
+    int degree) {
   return persistence_algebra_detail::algebra_operation(
       source, target, columns, degree, [](auto&, auto& target_presentation, auto& morphism) {
         return morphism.presentation_of_submodule(target_presentation);
       });
 }
 
-template <typename contiguous_slicer_type>
-inline contiguous_f64_complex persistence_algebra_cokernel_contiguous_interface(contiguous_slicer_type& source,
-                                                                                contiguous_slicer_type& target,
-                                                                                const packed_morphism_columns& columns,
-                                                                                int degree) {
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_cokernel_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& source,
+    const Gudhi::multi_persistence::Slicer& target,
+    const packed_morphism_columns& columns,
+    int degree) {
   return persistence_algebra_detail::algebra_operation(
       source, target, columns, degree, [](auto&, auto& target_presentation, auto& morphism) {
         morphism.column_reduction_graded_w_deletion();
@@ -525,11 +522,11 @@ inline contiguous_f64_complex persistence_algebra_cokernel_contiguous_interface(
       });
 }
 
-template <typename contiguous_slicer_type>
-inline contiguous_f64_complex persistence_algebra_coimage_contiguous_interface(contiguous_slicer_type& source,
-                                                                               contiguous_slicer_type& target,
-                                                                               const packed_morphism_columns& columns,
-                                                                               int degree) {
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_coimage_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& source,
+    const Gudhi::multi_persistence::Slicer& target,
+    const packed_morphism_columns& columns,
+    int degree) {
   return persistence_algebra_detail::algebra_operation(
       source, target, columns, degree, [](auto& source_presentation, auto& target_presentation, auto& morphism) {
         auto zero = persistence_algebra_detail::empty_submodule(target_presentation);
@@ -551,45 +548,46 @@ namespace persistence_algebra_detail {
 
 }  // namespace persistence_algebra_detail
 
-template <typename contiguous_slicer_type>
-inline contiguous_f64_complex persistence_algebra_minpres_contiguous_interface(contiguous_slicer_type&, int, bool) {
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex
+persistence_algebra_minpres_contiguous_interface(const Gudhi::multi_persistence::Slicer&, int, bool) {
   persistence_algebra_detail::unavailable();
 }
 
-template <typename contiguous_slicer_type>
-inline contiguous_f64_complex persistence_algebra_death_curve_contiguous_interface(contiguous_slicer_type&, int) {
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_death_curve_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer&,
+    int) {
   persistence_algebra_detail::unavailable();
 }
 
-template <typename contiguous_slicer_type>
-inline contiguous_f64_complex persistence_algebra_kernel_contiguous_interface(contiguous_slicer_type&,
-                                                                              contiguous_slicer_type&,
-                                                                              const packed_morphism_columns&,
-                                                                              int) {
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_kernel_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer&,
+    const Gudhi::multi_persistence::Slicer&,
+    const packed_morphism_columns&,
+    int) {
   persistence_algebra_detail::unavailable();
 }
 
-template <typename contiguous_slicer_type>
-inline contiguous_f64_complex persistence_algebra_image_contiguous_interface(contiguous_slicer_type&,
-                                                                             contiguous_slicer_type&,
-                                                                             const packed_morphism_columns&,
-                                                                             int) {
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_image_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer&,
+    const Gudhi::multi_persistence::Slicer&,
+    const packed_morphism_columns&,
+    int) {
   persistence_algebra_detail::unavailable();
 }
 
-template <typename contiguous_slicer_type>
-inline contiguous_f64_complex persistence_algebra_cokernel_contiguous_interface(contiguous_slicer_type&,
-                                                                                contiguous_slicer_type&,
-                                                                                const packed_morphism_columns&,
-                                                                                int) {
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_cokernel_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer&,
+    const Gudhi::multi_persistence::Slicer&,
+    const packed_morphism_columns&,
+    int) {
   persistence_algebra_detail::unavailable();
 }
 
-template <typename contiguous_slicer_type>
-inline contiguous_f64_complex persistence_algebra_coimage_contiguous_interface(contiguous_slicer_type&,
-                                                                               contiguous_slicer_type&,
-                                                                               const packed_morphism_columns&,
-                                                                               int) {
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_coimage_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer&,
+    const Gudhi::multi_persistence::Slicer&,
+    const packed_morphism_columns&,
+    int) {
   persistence_algebra_detail::unavailable();
 }
 

@@ -89,8 +89,11 @@ def SimplexTreeMulti(
     For a Slicer input, the prefix retained by ``max_dim`` must form a complete
     simplicial complex with unique simplices in nonnegative, nondecreasing
     dimension order. Vertices must have empty boundaries; each nonvertex must
-    list all distinct codimension-one faces as earlier indices. Only this
-    prefix is validated. Nonsimplicial inputs raise ``ValueError``.
+    list all distinct codimension-one faces as earlier indices. This is a
+    precondition: only the checks needed for a safe traversal of this prefix
+    are run (dimension order, a nonempty boundary for nonvertices, faces that
+    precede their cell), and they raise ``ValueError``. Other nonsimplicial
+    inputs are not detected.
     Grade values are copied after target-type conversion without repairing
     nonmonotone filtrations; target storage may expose implicit empty slots.
     """
@@ -151,6 +154,27 @@ def SimplexTreeMulti(
     raise TypeError(
         "`input` requires to be of type `SimplexTree`, `SimplexTreeMulti`, `Slicer`, or `None`."
     )
+
+
+def _setstate(self, state):
+    # Accepts the current (grid, bytes) state and the pre-#68 (uint8 bytes, grid) / bare-bytes states.
+    if not (isinstance(state, tuple) and len(state) == 2):
+        state = (None, state)
+    self._deserialize_state(state)
+
+
+def _reconstruct_from_pickle(cls, state):
+    obj = cls()
+    obj._deserialize_state(state)
+    return obj
+
+
+def _reduce(self):
+    return (_reconstruct_from_pickle, (type(self), self.__getstate__()))
+
+
+def _reduce_ex(self, protocol):
+    return _reduce(self)
 
 
 def _repr(self):
@@ -496,6 +520,20 @@ def _project_on_line(self, parameter=0, basepoint=None, direction=None):
     return _reconstruct_gudhi_simplextree(serialized)
 
 
+def _linear_projections(self, linear_forms: np.ndarray):
+    """Project onto each linear form; returns one 1-parameter gudhi ``SimplexTree`` per form."""
+    linear_forms = np.asarray(linear_forms, dtype=np.float64)
+    if linear_forms.size == 0:
+        return []
+    assert linear_forms.shape[1] == self.num_parameters
+    return [
+        _reconstruct_gudhi_simplextree(
+            _to_std_linear_projection_state_raw[type(self)](self, np.ascontiguousarray(linear_form))
+        )
+        for linear_form in linear_forms
+    ]
+
+
 def _eq(self, other):
     return _eq_raw[type(self)](self, other)
 
@@ -607,6 +645,7 @@ _unsqueeze_to_raw = {}
 _fill_lowerstar_raw = {}
 _fill_distance_matrix_raw = {}
 _to_std_state_raw = {}
+_to_std_linear_projection_state_raw = {}
 _eq_raw = {}
 _pts_to_indices_raw = {}
 _get_edge_list_raw = {}
@@ -631,6 +670,7 @@ def _install_python_api():
         _fill_lowerstar_raw[cls] = cls._fill_lowerstar
         _fill_distance_matrix_raw[cls] = cls._fill_distance_matrix
         _to_std_state_raw[cls] = cls._get_to_std_state
+        _to_std_linear_projection_state_raw[cls] = cls._get_to_std_linear_projection_state
         _eq_raw[cls] = cls.__eq__
         _pts_to_indices_raw[cls] = cls.pts_to_indices
         _get_edge_list_raw[cls] = cls.get_edge_list
@@ -638,6 +678,9 @@ def _install_python_api():
         _insert_raw[cls] = cls._insert
 
         cls.__repr__ = _repr
+        cls.__setstate__ = _setstate
+        cls.__reduce__ = _reduce
+        cls.__reduce_ex__ = _reduce_ex
         cls.__len__ = _len
         cls.__deepcopy__ = _deepcopy
         cls.copy = _copy
@@ -666,6 +709,7 @@ def _install_python_api():
         cls.fill_lowerstar = _fill_lowerstar
         cls.fill_distance_matrix = _fill_distance_matrix
         cls.project_on_line = _project_on_line
+        cls.linear_projections = _linear_projections
         cls.__eq__ = _eq
         cls.euler_characteristic = _euler_characteristic
         cls.pts_to_indices = _pts_to_indices

@@ -21,8 +21,6 @@ namespace mppai {
 
 #if !MULTIPERS_DISABLE_PERSISTENCE_ALGEBRA_INTERFACE
 
-using CanonicalWrapper = multipers::nanobind_helpers::canonical_contiguous_f64_slicer_wrapper;
-
 inline multipers::packed_morphism_columns packed_columns(
     nb::ndarray<nb::numpy, const std::uint64_t, nb::ndim<1>, nb::c_contig> indptr,
     nb::ndarray<nb::numpy, const std::uint32_t, nb::ndim<1>, nb::c_contig> indices) {
@@ -49,10 +47,9 @@ inline nb::list cast_columns(const Matrix& matrix) {
 #endif
 
 inline nb::object minimal_presentation_for_target(nb::object target, int degree, bool full_resolution) {
-  auto& input_wrapper = nb::cast<CanonicalWrapper&>(target);
-  auto complex =
-      multipers::persistence_algebra_minpres_contiguous_interface(input_wrapper.get_slicer(), degree, full_resolution);
-  return multipers::nanobind_helpers::build_canonical_contiguous_f64_slicer_object_from_complex(target, complex);
+  const auto& input = *multipers::nanobind_helpers::cast_slicer(target);
+  auto complex = multipers::persistence_algebra_minpres_contiguous_interface(input, degree, full_resolution);
+  return multipers::nanobind_helpers::build_slicer_object_from_complex(target, std::move(complex));
 }
 
 inline nb::object algebra_operation_for_target(nb::object source,
@@ -61,27 +58,27 @@ inline nb::object algebra_operation_for_target(nb::object source,
                                                const multipers::packed_morphism_columns& columns,
                                                int degree,
                                                const std::string& op) {
-  auto& source_wrapper = nb::cast<CanonicalWrapper&>(source);
-  auto& target_wrapper = nb::cast<CanonicalWrapper&>(target);
+  const auto& source_slicer = *multipers::nanobind_helpers::cast_slicer(source);
+  const auto& target_slicer = *multipers::nanobind_helpers::cast_slicer(target);
   if (op == "kernel") {
-    auto complex = multipers::persistence_algebra_kernel_contiguous_interface(
-        source_wrapper.get_slicer(), target_wrapper.get_slicer(), columns, degree);
-    return multipers::nanobind_helpers::build_canonical_contiguous_f64_slicer_object_from_complex(owner, complex);
+    auto complex =
+        multipers::persistence_algebra_kernel_contiguous_interface(source_slicer, target_slicer, columns, degree);
+    return multipers::nanobind_helpers::build_slicer_object_from_complex(owner, std::move(complex));
   }
   if (op == "image") {
-    auto complex = multipers::persistence_algebra_image_contiguous_interface(
-        source_wrapper.get_slicer(), target_wrapper.get_slicer(), columns, degree);
-    return multipers::nanobind_helpers::build_canonical_contiguous_f64_slicer_object_from_complex(owner, complex);
+    auto complex =
+        multipers::persistence_algebra_image_contiguous_interface(source_slicer, target_slicer, columns, degree);
+    return multipers::nanobind_helpers::build_slicer_object_from_complex(owner, std::move(complex));
   }
   if (op == "cokernel") {
-    auto complex = multipers::persistence_algebra_cokernel_contiguous_interface(
-        source_wrapper.get_slicer(), target_wrapper.get_slicer(), columns, degree);
-    return multipers::nanobind_helpers::build_canonical_contiguous_f64_slicer_object_from_complex(owner, complex);
+    auto complex =
+        multipers::persistence_algebra_cokernel_contiguous_interface(source_slicer, target_slicer, columns, degree);
+    return multipers::nanobind_helpers::build_slicer_object_from_complex(owner, std::move(complex));
   }
   if (op == "coimage") {
-    auto complex = multipers::persistence_algebra_coimage_contiguous_interface(
-        source_wrapper.get_slicer(), target_wrapper.get_slicer(), columns, degree);
-    return multipers::nanobind_helpers::build_canonical_contiguous_f64_slicer_object_from_complex(owner, complex);
+    auto complex =
+        multipers::persistence_algebra_coimage_contiguous_interface(source_slicer, target_slicer, columns, degree);
+    return multipers::nanobind_helpers::build_slicer_object_from_complex(owner, std::move(complex));
   }
   throw std::invalid_argument("Unknown Persistence-Algebra operation.");
 }
@@ -109,10 +106,9 @@ NB_MODULE(_persistence_algebra_interface, m) {
           throw std::runtime_error("Persistence-Algebra interface is not available.");
         }
 #if MULTIPERS_HAS_PERSISTENCE_ALGEBRA_INTERFACE
-        nb::object target = multipers::nanobind_helpers::ensure_canonical_contiguous_f64_slicer_object(slicer);
-        auto& input_wrapper = nb::cast<mppai::CanonicalWrapper&>(target);
-        auto first = multipers::persistence_algebra_detail::build_boundary_matrix(input_wrapper.get_slicer(), degree);
-        auto second = multipers::persistence_algebra_detail::build_boundary_matrix(input_wrapper.get_slicer(), degree + 1);
+        const auto& input = *multipers::nanobind_helpers::cast_slicer(slicer);
+        auto first = multipers::persistence_algebra_detail::build_boundary_matrix(input, degree);
+        auto second = multipers::persistence_algebra_detail::build_boundary_matrix(input, degree + 1);
         auto first_sorted = first;
         first_sorted.sort_rows_lexicographically();
         const auto relation_row_permutation = first_sorted.sort_columns_lexicographically_with_output();
@@ -209,17 +205,9 @@ NB_MODULE(_persistence_algebra_interface, m) {
         if (!multipers::persistence_algebra_interface_available()) {
           throw std::runtime_error("Persistence-Algebra interface is not available.");
         }
-        nb::object source_target = multipers::nanobind_helpers::ensure_canonical_contiguous_f64_slicer_object(source);
-        nb::object target_target = multipers::nanobind_helpers::ensure_canonical_contiguous_f64_slicer_object(target);
         const bool source_owned = op == "kernel" || op == "coimage";
         nb::object owner = source_owned ? source : target;
-        nb::object owner_target = source_owned ? source_target : target_target;
-        nb::object out =
-            mppai::algebra_operation_for_target(source_target, target_target, owner_target, columns, degree, op);
-        if (owner_target.ptr() == owner.ptr()) {
-          return out;
-        }
-        return multipers::nanobind_helpers::astype_slicer_to_original_type(owner, out);
+        return mppai::algebra_operation_for_target(source, target, owner, columns, degree, op);
 #endif
       },
       "op"_a,
@@ -244,12 +232,7 @@ NB_MODULE(_persistence_algebra_interface, m) {
         if (!multipers::persistence_algebra_interface_available()) {
           throw std::runtime_error("Persistence-Algebra interface is not available.");
         }
-        nb::object target = multipers::nanobind_helpers::ensure_canonical_contiguous_f64_slicer_object(slicer);
-        nb::object out = mppai::minimal_presentation_for_target(target, degree, full_resolution);
-        if (target.ptr() == slicer.ptr()) {
-          return out;
-        }
-        return multipers::nanobind_helpers::astype_slicer_to_original_type(slicer, out);
+        return mppai::minimal_presentation_for_target(slicer, degree, full_resolution);
 #endif
       },
       "slicer"_a,

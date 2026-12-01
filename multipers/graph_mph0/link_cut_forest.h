@@ -9,8 +9,7 @@
 namespace multipers::graph_mph0 {
 template <class Weight>
 class Dynamic_merge_forest;
-template <class Structure, bool Vineyard>
-class Slicer_backend;
+class Graph_persistence_backend;
 
 // Edge-as-node link-cut forest. Path maxima use deterministic (weight, edge id) keys.
 template <class Weight>
@@ -81,8 +80,7 @@ class Link_cut_forest {
 
  private:
   friend class Dynamic_merge_forest<Weight>;
-  template <class, bool>
-  friend class Slicer_backend;
+  friend class Graph_persistence_backend;
 
   bool same_component_trusted(std::size_t u, std::size_t v) { return u == v || find_root(u) == find_root(v); }
 

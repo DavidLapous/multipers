@@ -13,16 +13,15 @@ from ._utils import _as_slicer
 def _grid_inf_indices(grid) -> np.ndarray:
     lengths = np.fromiter((len(axis) for axis in grid), dtype=np.int64)
     has_inf = np.fromiter(
-        (
-            len(axis) > 0 and np.isinf(np.asarray(axis)[-1])
-            for axis in grid
-        ),
+        (len(axis) > 0 and np.isinf(np.asarray(axis)[-1]) for axis in grid),
         dtype=bool,
     )
     return lengths - has_inf.astype(np.int64)
 
 
-def _packed_row_positions(starts: np.ndarray, lengths: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _packed_row_positions(
+    starts: np.ndarray, lengths: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
     """Return ``(row_ids, positions)`` enumerating packed entries.
 
     ``row_ids[i]`` is the row owning entry ``i`` and ``positions[i]`` is the
@@ -47,7 +46,7 @@ def _birth_curve_presentation(presentation, inf_indices: np.ndarray):
         if not presentation.is_pres:
             raise ValueError("birth-curve input must be a presentation.")
         presentation = presentation.minpres(
-            degree=presentation.pres_degree, full_resolution=False
+            degree=presentation.pres_degree, backend="mpfree", full_resolution=False
         )
     degree = presentation.minpres_degree
     boundary_indptr, boundary_flat = presentation.get_boundaries(packed=True)
@@ -281,7 +280,9 @@ def birth_curves(
     inf_indices = _grid_inf_indices(grid)
 
     if degree is None or degree < 0:
-        raise ValueError("`degree` is inferred for presentation inputs, otherwise required.")
+        raise ValueError(
+            "`degree` is inferred for presentation inputs, otherwise required."
+        )
     degree = int(degree)
 
     if slicer.is_minpres:
@@ -298,6 +299,7 @@ def birth_curves(
     birth_presentation = _birth_curve_presentation(presentation, inf_indices)
     birth_presentation = birth_presentation.minpres(
         degree=degree,
+        backend="mpfree",
         full_resolution=False,
     )
 
@@ -428,7 +430,9 @@ def death_curves(
     inf_indices = _grid_inf_indices(grid)
 
     if degree is None or degree < 0:
-        raise ValueError("`degree` is inferred for presentation inputs, otherwise required.")
+        raise ValueError(
+            "`degree` is inferred for presentation inputs, otherwise required."
+        )
     degree = int(degree)
 
     if slicer.is_minpres:

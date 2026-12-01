@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -43,8 +44,7 @@ template <typename Kernel>
 using AlphaComplex = Gudhi::alpha_complex::Alpha_complex<Kernel>;
 
 template <Gudhi::alpha_complex::complexity Complexity>
-using PeriodicAlphaComplex =
-    Gudhi::alpha_complex::Alpha_complex_3d<Complexity, false, true>;
+using PeriodicAlphaComplex = Gudhi::alpha_complex::Alpha_complex_3d<Complexity, false, true>;
 
 template <typename Kernel>
 std::vector<typename AlphaComplex<Kernel>::Point_d> point_cloud_from_array(
@@ -107,15 +107,13 @@ std::vector<double> compute_knn_selected(const std::vector<typename AlphaComplex
   return out;
 }
 
-std::vector<double> compute_periodic_knn_selected(
-    const std::vector<std::array<double, 3>>& point_cloud,
-    const std::vector<int64_t>& ks,
-    const std::array<double, 6>& domain) {
+std::vector<double> compute_periodic_knn_selected(const std::vector<std::array<double, 3>>& point_cloud,
+                                                  const std::vector<int64_t>& ks,
+                                                  const std::array<double, 6>& domain) {
   const size_t num_points = point_cloud.size();
   const size_t num_ks = ks.size();
   const size_t max_k = static_cast<size_t>(ks.back());
-  const std::array<double, 3> side_lengths = {
-      domain[3] - domain[0], domain[4] - domain[1], domain[5] - domain[2]};
+  const std::array<double, 3> side_lengths = {domain[3] - domain[0], domain[4] - domain[1], domain[5] - domain[2]};
 
   std::vector<double> out(num_points * num_ks, 0.0);
   tbb::parallel_for(size_t{0}, num_points, [&](size_t i) {
@@ -129,20 +127,16 @@ std::vector<double> compute_periodic_knn_selected(
       }
       squared_distances[j] = squared_distance;
     }
-    std::partial_sort(squared_distances.begin(),
-                      squared_distances.begin() + max_k,
-                      squared_distances.end());
+    std::partial_sort(squared_distances.begin(), squared_distances.begin() + max_k, squared_distances.end());
     for (size_t k_index = 0; k_index < num_ks; ++k_index) {
-      out[i * num_ks + k_index] =
-          std::sqrt(squared_distances[static_cast<size_t>(ks[k_index] - 1)]);
+      out[i * num_ks + k_index] = std::sqrt(squared_distances[static_cast<size_t>(ks[k_index] - 1)]);
     }
   });
   return out;
 }
 
-void validate_periodic_input(
-    const nb::ndarray<nb::numpy, const double, nb::ndim<2>, nb::c_contig>& points,
-    const std::array<double, 6>& domain) {
+void validate_periodic_input(const nb::ndarray<nb::numpy, const double, nb::ndim<2>, nb::c_contig>& points,
+                             const std::array<double, 6>& domain) {
   if (points.shape(1) != 3) {
     throw nb::value_error("Periodic CoreDelaunay requires three-dimensional points.");
   }
@@ -159,10 +153,8 @@ void validate_periodic_input(
   for (size_t point = 0; point < points.shape(0); ++point) {
     for (size_t axis = 0; axis < 3; ++axis) {
       const double coordinate = points.data()[3 * point + axis];
-      if (!std::isfinite(coordinate) || coordinate < domain[axis] ||
-          coordinate >= domain[axis + 3]) {
-        throw nb::value_error(
-            "Periodic points must be finite and lie in the half-open periodic domain.");
+      if (!std::isfinite(coordinate) || coordinate < domain[axis] || coordinate >= domain[axis + 3]) {
+        throw nb::value_error("Periodic points must be finite and lie in the half-open periodic domain.");
       }
     }
   }
@@ -176,10 +168,11 @@ Tree fill_core_delaunay_simplextree(const AlphaTree& alpha_tree,
                                     bool positive_degree) {
   using Filtration = typename Tree::Filtration_value;
   using Value = typename Filtration::value_type;
+  using Storage = typename Filtration::Storage_policy;
 
   const size_t num_ks = ks.size();
   const Value beta_value = static_cast<Value>(beta);
-  std::vector<Value> filtration_values(num_ks * 2);
+  auto filtration_values = std::make_unique_for_overwrite<Value[]>(num_ks * 2);
   std::vector<Value> second_parameter_values(num_ks);
   std::vector<int> simplex;
   std::vector<const double*> knn_rows;
@@ -190,9 +183,8 @@ Tree fill_core_delaunay_simplextree(const AlphaTree& alpha_tree,
   const Value top_degree = static_cast<Value>(ks.back());
   
   for (size_t k_index = 0; k_index < num_ks; ++k_index) {
-    second_parameter_values[k_index] = positive_degree
-                                         ? top_degree - static_cast<Value>(ks[k_index])
-                                         : -static_cast<Value>(ks[k_index]);
+    second_parameter_values[k_index] =
+        positive_degree ? top_degree - static_cast<Value>(ks[k_index]) : -static_cast<Value>(ks[k_index]);
   }
   auto source_it = alpha_tree.complex_simplex_range().begin();
   auto source_end = alpha_tree.complex_simplex_range().end();
@@ -211,31 +203,37 @@ Tree fill_core_delaunay_simplextree(const AlphaTree& alpha_tree,
     for (int vertex : simplex) {
       knn_rows.push_back(knn_distances.data() + static_cast<size_t>(vertex) * num_ks);
     }
-
     size_t written = 0;
-
+    Value previous_radius = alpha;
     for (size_t k_index = 0; k_index < num_ks; ++k_index) {
       Value max_knn_distance = static_cast<Value>(0);
       for (const double* row : knn_rows) {
         max_knn_distance = std::max(max_knn_distance, static_cast<Value>(row[k_index]));
       }
-
-      // monotonous
       const Value radius = std::max(alpha, beta_value * max_knn_distance);
-
-      // Equal radius: the larger k has the smaller second coordinate,
-      // so overwrite the previous generator of this plateau.
-      if (written != 0 && filtration_values[2 * (written - 1)] == radius) {
-        --written;
+      if constexpr (Storage::has_minimal_set_representation) {
+        // Keep the largest sampled k on each exactly equal radius plateau.
+        if (k_index != 0 && radius != previous_radius) {
+          filtration_values[2 * written] = previous_radius;
+          filtration_values[2 * written + 1] = second_parameter_values[k_index - 1];
+          ++written;
+        }
+        previous_radius = radius;
+      } else {
+        filtration_values[2 * k_index] = radius;
+        filtration_values[2 * k_index + 1] = second_parameter_values[k_index];
       }
-
-      filtration_values[2 * written] = radius;
-      filtration_values[2 * written + 1] = second_parameter_values[k_index];
-      ++written;
     }
-
+    if constexpr (Storage::has_minimal_set_representation) {
+      filtration_values[2 * written] = previous_radius;
+      filtration_values[2 * written + 1] = second_parameter_values.back();
+      ++written;
+    } else {
+      // Implicit-degree storage needs every slot, including radius plateaus.
+      written = num_ks;
+    }
     st.get_filtration_value(*target_it) =
-        Filtration(filtration_values.begin(), filtration_values.begin() + 2 * written, 2);
+        Filtration(filtration_values.get(), filtration_values.get() + 2 * written, 2);
   }
   return st;
 }
@@ -243,11 +241,11 @@ Tree fill_core_delaunay_simplextree(const AlphaTree& alpha_tree,
 template <typename Kernel>
 void build_core_delaunay_dispatch(nb::object& out,
                                   const nb::ndarray<nb::numpy, const double, nb::ndim<2>, nb::c_contig>& points,
-  const std::vector<int64_t>& ks,
-  double beta,
-  double max_alpha_square,
-  bool positive_degree,
-  bool exact) {
+                                  const std::vector<int64_t>& ks,
+                                  double beta,
+                                  double max_alpha_square,
+                                  bool positive_degree,
+                                  bool exact) {
   auto point_cloud = point_cloud_from_array<Kernel>(points);
   auto knn_point_cloud = point_cloud_from_array<SearchKernel>(points);
   auto alpha_tree = build_alpha_tree<Kernel>(point_cloud, max_alpha_square, exact);
@@ -258,8 +256,7 @@ void build_core_delaunay_dispatch(nb::object& out,
       nb::gil_scoped_release release;
       st = fill_core_delaunay_simplextree<typename Desc::interface_type::Base>(alpha_tree, knn_distances, ks, beta, positive_degree);
     } else {
-      throw nb::type_error(
-          "build_core_delaunay_simplextree expects a float64 k-critical SimplexTreeMulti target.");
+      throw nb::type_error("build_core_delaunay_simplextree expects a float64 k-critical SimplexTreeMulti target.");
     }
     wrapper = std::move(st);
   });
@@ -288,15 +285,12 @@ void build_periodic_core_delaunay_dispatch(
   std::vector<double> knn_distances;
   {
     nb::gil_scoped_release release;
-    Complex alpha_complex(point_cloud,
-                          domain[0], domain[1], domain[2],
-                          domain[3], domain[4], domain[5]);
+    Complex alpha_complex(point_cloud, domain[0], domain[1], domain[2], domain[3], domain[4], domain[5]);
     if (!alpha_complex.create_complex(alpha_tree, max_alpha_square)) {
       throw std::runtime_error("Failed to build Gudhi periodic alpha complex.");
     }
     if (alpha_tree.num_vertices() != points.shape(0)) {
-      throw std::invalid_argument(
-          "Periodic points must be unique modulo the periodic domain.");
+      throw std::invalid_argument("Periodic points must be unique modulo the periodic domain.");
     }
 
     // Alpha_complex_3d assigns its own vertex ids. Compute k-neighbor radii in
@@ -304,10 +298,7 @@ void build_periodic_core_delaunay_dispatch(
     std::vector<std::array<double, 3>> ordered_points(alpha_tree.num_vertices());
     for (size_t vertex = 0; vertex < ordered_points.size(); ++vertex) {
       const auto& point = alpha_complex.get_point(vertex);
-      ordered_points[vertex] = {
-          CGAL::to_double(point.x()),
-          CGAL::to_double(point.y()),
-          CGAL::to_double(point.z())};
+      ordered_points[vertex] = {CGAL::to_double(point.x()), CGAL::to_double(point.y()), CGAL::to_double(point.z())};
     }
     knn_distances = compute_periodic_knn_selected(ordered_points, ks, domain);
   }
@@ -317,8 +308,7 @@ void build_periodic_core_delaunay_dispatch(
       nb::gil_scoped_release release;
       st = fill_core_delaunay_simplextree<typename Desc::interface_type::Base>(alpha_tree, knn_distances, ks, beta, positive_degree);
     } else {
-      throw nb::type_error(
-          "build_core_delaunay_simplextree expects a float64 k-critical SimplexTreeMulti target.");
+      throw nb::type_error("build_core_delaunay_simplextree expects a float64 k-critical SimplexTreeMulti target.");
     }
     wrapper = std::move(st);
   });
@@ -349,10 +339,8 @@ NB_MODULE(_core_delaunay_nanobind, m) {
 
         auto degree_values = mpcd::cast_vector_from_array<int64_t>(ks);
         for (size_t index = 0; index < degree_values.size(); ++index) {
-          if (degree_values[index] <= 0 ||
-              static_cast<size_t>(degree_values[index]) > points.shape(0)) {
-            throw nb::value_error(
-                "All values in ks must lie between one and the number of points.");
+          if (degree_values[index] <= 0 || static_cast<size_t>(degree_values[index]) > points.shape(0)) {
+            throw nb::value_error("All values in ks must lie between one and the number of points.");
           }
           if (index > 0 && degree_values[index] <= degree_values[index - 1]) {
             throw nb::value_error("ks must be strictly increasing.");
@@ -361,9 +349,8 @@ NB_MODULE(_core_delaunay_nanobind, m) {
 
         nb::object out = target.type()();
         if (!periodic_domain_obj.is_none()) {
-          auto periodic_domain = nb::cast<
-              nb::ndarray<nb::numpy, const double, nb::ndim<1>, nb::c_contig>>(
-              periodic_domain_obj);
+          auto periodic_domain =
+              nb::cast<nb::ndarray<nb::numpy, const double, nb::ndim<1>, nb::c_contig>>(periodic_domain_obj);
           if (periodic_domain.shape(0) != 6) {
             throw nb::value_error("periodic_domain must contain six bounds.");
           }

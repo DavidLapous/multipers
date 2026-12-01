@@ -13,6 +13,7 @@ from multipers.slicer import (
     is_slicer,
 )
 
+
 def _default_pers_backend(vineyard: bool) -> str:
     return "Matrix" if vineyard else "GudhiCohomology"
 
@@ -46,12 +47,44 @@ def Slicer(
      - st : SimplexTreeMulti, slicer, or path to an SCC file
      - backend: slicer backend, e.g, "matrix", "clement", "graph"
      - vineyard: vineyard capable (may slow down computations if true)
-     - return_type_only: return the concrete slicer class instead of an instance.
+     - return_type_only: return a configured constructor for the native Slicer.
        Its numeric array inputs are prepared on CPU through the array API before
        native conversion. Accelerator inputs are copied without moving or
        mutating the originals. Boundary maps still require integer sequences.
        Stored filtration grids retain their backend, device, and autodiff.
        Grid coarsening raises ``ValueError`` if there are fewer axes than parameters.
+
+    Configured construction and scalar persistence
+    ---------------------------------------------
+    The configured constructor accepts either dense boundary lists, dimensions,
+    and grades, or the canonical four-array packed input:
+    ``(boundary_indptr, boundary_flat, generator_dimensions, grades_flat)``.
+    Packed offsets are contiguous int64, boundary IDs and dimensions are
+    contiguous int32, and grades are a two-dimensional array in the configured
+    scalar dtype. A k-critical configuration interprets each packed grade as one corner.
+    Offsets and incidence are validated before native spans or integer narrowing.
+    An empty native filtration container infers zero parameters; its Python grid
+    or an explicit experimental-import parameter count supplies empty schema.
+
+    ``initialize_persistence_computation(one_filtration=values)`` initializes
+    one scalar slice, and ``update_persistence_computation(one_filtration=values)``
+    replaces it after initialization. Both accept a keyword-only CPU array with
+    one value per generator. Omitting it uses the slice selected by
+    ``push_to_line``. Vineyard updates preserve barcode slots; non-vineyard
+    updates rebuild persistence.
+
+    Matrix-vineyard configurations provide ``get_representative_cycle(barcode_index)``
+    and ``get_representative_cycle_ids(barcode_indices)``. Indices refer to the
+    dimension-major flattened barcode and support Python negative indexing.
+    Grouped requests preserve their order and duplicates and return owned,
+    sorted stable cell-ID arrays. ``update=True`` refreshes only the requested
+    representative caches. Retained generator bases are expanded over F2 by
+    default; ``expand_generator_basis=False`` returns presentation-generator
+    IDs. The singular API also accepts ``format="boundaries"`` instead of the
+    default ``format="cell_ids"``. Basis-preserving grade changes are allowed,
+    but generator reordering or other unsupported basis transforms raise
+    ``ValueError``. Graph configurations do not support representative cycles.
+
     Output
     ------
     The corresponding slicer.

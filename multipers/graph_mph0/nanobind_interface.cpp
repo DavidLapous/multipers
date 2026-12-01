@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
-#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -15,66 +14,33 @@
 #include "ext_interface/contiguous_slicer_bridge.hpp"
 #include "ext_interface/nanobind_registry_helpers.hpp"
 #include "graph_mph0/graph_input.h"
+#include "graph_mph0/slicer_backend.h"
+#include "gudhi/Persistence_provider_interface.h"
+#include "gudhi/Slicer_interface.h"
 
 namespace nb = nanobind;
 
 namespace mpnb {
 namespace {
 
-using multipers::nanobind_helpers::is_slicer_object;
-using multipers::nanobind_helpers::SlicerDescriptorList;
-using multipers::nanobind_helpers::type_list;
-using multipers::nanobind_helpers::visit_const_slicer_wrapper;
+using multipers::nanobind_helpers::is_slicer_instance;
+using multipers::nanobind_helpers::slicer_descriptor;
+using multipers::nanobind_helpers::visit_const_slicer;
 
-template <typename Desc, typename Value>
-inline constexpr bool is_contiguous_graph_slicer_v =
-    std::is_same_v<typename Desc::value_type, Value> && Desc::is_vine && !Desc::is_kcritical && !Desc::is_degree_rips &&
-    Desc::column_type == std::string_view("UNORDERED_SET") && Desc::backend_type == std::string_view("Graph") &&
-    Desc::filtration_container == std::string_view("Contiguous");
-
-template <typename Value, typename List>
-struct contiguous_graph_slicer_desc_impl;
-
-template <typename Value>
-struct contiguous_graph_slicer_desc_impl<Value, type_list<>> {
-  using type = void;
-  static constexpr bool found = false;
-  static constexpr int matches = 0;
-};
-
-template <typename Value, typename Head, typename... Tail>
-struct contiguous_graph_slicer_desc_impl<Value, type_list<Head, Tail...>> {
-  using tail = contiguous_graph_slicer_desc_impl<Value, type_list<Tail...>>;
-  static constexpr bool is_match = is_contiguous_graph_slicer_v<Head, Value>;
-  static constexpr bool found = is_match || tail::found;
-  static constexpr int matches = tail::matches + (is_match ? 1 : 0);
-  using type = std::conditional_t<is_match, Head, typename tail::type>;
-};
-
-using ContiguousF64GraphSlicerDesc = typename contiguous_graph_slicer_desc_impl<double, SlicerDescriptorList>::type;
-using ContiguousI32GraphSlicerDesc =
-    typename contiguous_graph_slicer_desc_impl<std::int32_t, SlicerDescriptorList>::type;
-using ContiguousF64MatrixSlicerWrapper = multipers::nanobind_helpers::PySlicer<multipers::contiguous_f64_slicer>;
-using ContiguousI32MatrixSlicerWrapper = multipers::nanobind_helpers::PySlicer<multipers::contiguous_i32_slicer>;
-
-static_assert(!std::is_void_v<ContiguousF64GraphSlicerDesc>,
-              "Expected exactly one one-critical contiguous float64 Graph slicer template.");
-static_assert(contiguous_graph_slicer_desc_impl<double, SlicerDescriptorList>::matches == 1,
-              "One-critical contiguous float64 Graph slicer template must be unique.");
-static_assert(!std::is_void_v<ContiguousI32GraphSlicerDesc>,
-              "Expected exactly one one-critical contiguous int32 Graph slicer template.");
-static_assert(contiguous_graph_slicer_desc_impl<std::int32_t, SlicerDescriptorList>::matches == 1,
-              "One-critical contiguous int32 Graph slicer template must be unique.");
-
-template <typename Wrapper, typename Complex>
-nb::object graph_mph0_slicer_output(Complex&& complex, std::int32_t degree, bool is_minres) {
-  nb::object out = nb::type<Wrapper>()();
-  auto& wrapper = nb::cast<Wrapper&>(out);
-  {
-    nb::gil_scoped_release release;
-    multipers::build_slicer_from_complex(wrapper.get_slicer(), complex);
-  }
-  wrapper.set_min_pres_degree(degree, is_minres);
+nb::object graph_mph0_slicer_output(Gudhi::multi_persistence::Slicer::Complex complex,
+                                    std::int32_t degree,
+                                    bool is_minres) {
+  using namespace Gudhi::multi_persistence;
+  Backend_options options;
+  options.kind = is_minres ? Backend_kind::Matrix : Backend_kind::Graph;
+  options.vineyard = !is_minres;
+  options.column = Column_policy::UnorderedSet;
+  // Minimal resolutions use the RU matrix; presentations use the Graph provider. Both resolve in the core.
+  const auto factory = multipers::persistence_provider::backend_factory(options);
+  nb::object out = multipers::slicer_bindings::publish(Slicer(std::move(complex), options, factory));
+  out.attr("_pres_degree") = nb::int_(degree);
+  out.attr("_is_minpres") = nb::bool_(true);
+  out.attr("_is_minres") = nb::bool_(is_minres);
   return out;
 }
 
@@ -84,7 +50,7 @@ nb::object graph_mph0_minimal_presentation(const nb::handle& slicer,
                                            std::int32_t degree,
                                            bool full_resolution,
                                            const nb::handle& finite_grid_masks) {
-  if (!is_slicer_object(slicer)) throw nb::type_error("graph expects a Slicer input");
+  if (!is_slicer_instance(slicer)) throw nb::type_error("graph expects a Slicer input");
   const std::int32_t dimension_margin = full_resolution ? 2 : 1;
   if (degree < 0 || degree > std::numeric_limits<std::int32_t>::max() - dimension_margin) {
     throw std::invalid_argument("graph degree exceeds output dimension range");
@@ -97,45 +63,48 @@ nb::object graph_mph0_minimal_presentation(const nb::handle& slicer,
     if (nb::len(axes) != 2) throw std::invalid_argument("graph requires exactly two filtration grid axes");
     for (std::size_t p = 0; p < masks.size(); ++p) masks[p] = nb::cast<GridMask>(axes[p], false);
   }
-  return visit_const_slicer_wrapper(slicer, [&]<typename Desc>(const auto& wrapper) -> nb::object {
-    if constexpr (Desc::is_degree_rips) {
-      throw std::invalid_argument("graph requires explicit lifetime corners, not implicit Degree-Rips storage");
-    } else {
-      const auto num_parameters = wrapper.get_slicer().get_number_of_parameters();
-      if (num_parameters != 2 && !(Desc::is_kcritical && indexed && num_parameters == 0)) {
-        throw std::invalid_argument("graph requires exactly two filtration parameters");
-      }
-
-      using Output_value =
-          std::conditional_t<std::is_same_v<typename Desc::value_type, std::int32_t>, std::int32_t, double>;
+  const auto descriptor = slicer_descriptor(slicer);
+  return visit_const_slicer(slicer, [&](const Gudhi::multi_persistence::Slicer& source) -> nb::object {
+    const auto num_parameters = source.get_number_of_parameters();
+    if (num_parameters != 2 && !(descriptor.is_kcritical && indexed && num_parameters == 0)) {
+      throw std::invalid_argument("graph requires exactly two filtration parameters");
+    }
+    return multipers::dispatch_slicer_grades(source, [&]<typename Value>(const auto& filtrations) -> nb::object {
+      using Output_value = std::conditional_t<std::is_same_v<Value, std::int32_t>, std::int32_t, double>;
       auto complex = [&] {
         nb::gil_scoped_release release;
-        const auto& dimensions = wrapper.get_slicer().get_dimensions();
-        const auto& boundaries = wrapper.get_slicer().get_boundaries();
-        const auto& filtrations = wrapper.get_slicer().get_filtration_values();
-        if (boundaries.size() != dimensions.size() || filtrations.size() != dimensions.size()) {
+        const auto topology = source.topology_view();
+        const auto dimensions = topology.dimensions;
+        if (filtrations.size() != dimensions.size()) {
           throw std::invalid_argument("graph requires one boundary and lifetime row per source cell");
         }
         auto input = multipers::graph_mph0::build_graph_mph0_input(
             dimensions.size(),
             degree,
-            [&](std::size_t generator) { return static_cast<std::int32_t>(dimensions[generator]); },
-            [&](std::size_t generator) -> const auto& { return boundaries[generator]; },
+            [&](std::size_t generator) { return dimensions[generator]; },
+            [&](std::size_t generator) {
+              return source.get_boundary(static_cast<Gudhi::multi_persistence::Cell_id>(generator));
+            },
             [&](std::size_t generator) -> std::size_t {
-              const auto& filtration = filtrations[generator];
-              if constexpr (Desc::is_kcritical) {
-                // Legacy construction encodes an empty MC lifetime by canonical +infinity.
-                if (filtration.is_plus_inf()) return 0;
-              }
+              const auto filtration = filtrations[generator];
+              if (descriptor.is_kcritical && filtration.is_plus_inf()) return 0;
               return filtration.num_generators();
             },
             [&](std::size_t generator, std::size_t corner) -> std::optional<multipers::graph_mph0::Grade> {
-              if (filtrations[generator].num_parameters() != 2) {
+              const auto filtration = filtrations[generator];
+              if (filtration.num_parameters() != 2) {
                 throw std::invalid_argument("graph requires exactly two filtration parameters");
               }
-              multipers::graph_mph0::Grade grade{
-                  multipers::graph_mph0::graph_grade_coordinate(filtrations[generator](corner, 0)),
-                  multipers::graph_mph0::graph_grade_coordinate(filtrations[generator](corner, 1))};
+              if (descriptor.encoding == Gudhi::multi_persistence::Grade_encoding::Indexed) {
+                for (std::size_t p = 0; p < 2; ++p) {
+                  const auto coordinate = filtration(corner, p);
+                  if (coordinate == Value(-1) || coordinate == Value(-2)) {
+                    throw std::invalid_argument("graph requires finite filtration values");
+                  }
+                }
+              }
+              multipers::graph_mph0::Grade grade{multipers::graph_mph0::graph_grade_coordinate(filtration(corner, 0)),
+                                                 multipers::graph_mph0::graph_grade_coordinate(filtration(corner, 1))};
               if (indexed) {
                 for (std::size_t p = 0; p < masks.size(); ++p) {
                   if (!std::isfinite(grade[p]) || grade[p] != std::trunc(grade[p]) || grade[p] < 0 ||
@@ -146,7 +115,7 @@ nb::object graph_mph0_minimal_presentation(const nb::handle& slicer,
               }
               return grade;
             },
-            /*canonical_lifetimes=*/!Desc::is_kcritical);
+            /*canonical_lifetimes=*/!descriptor.is_kcritical);
         auto result =
             multipers::graph_mph0::compute(input, multipers::graph_mph0::Compute_options{full_resolution, false});
 
@@ -198,20 +167,8 @@ nb::object graph_mph0_minimal_presentation(const nb::handle& slicer,
             grades, std::size_t(2), std::move(output_boundaries), std::move(output_dimensions));
       }();
 
-      if constexpr (std::is_same_v<Output_value, std::int32_t>) {
-        if (full_resolution) {
-          return graph_mph0_slicer_output<ContiguousI32MatrixSlicerWrapper>(std::move(complex), degree, true);
-        }
-        return graph_mph0_slicer_output<typename ContiguousI32GraphSlicerDesc::interface>(
-            std::move(complex), degree, false);
-      } else {
-        if (full_resolution) {
-          return graph_mph0_slicer_output<ContiguousF64MatrixSlicerWrapper>(std::move(complex), degree, true);
-        }
-        return graph_mph0_slicer_output<typename ContiguousF64GraphSlicerDesc::interface>(
-            std::move(complex), degree, false);
-      }
-    }
+      return graph_mph0_slicer_output(std::move(complex), degree, full_resolution);
+    });
   });
 }
 

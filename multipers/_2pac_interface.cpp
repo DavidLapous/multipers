@@ -18,8 +18,6 @@ using namespace nb::literals;
 #if !MULTIPERS_DISABLE_2PAC_INTERFACE
 namespace mtpi {
 
-using CanonicalWrapper = multipers::nanobind_helpers::canonical_contiguous_f64_slicer_wrapper;
-
 nb::object minimal_presentation_for_target(nb::object target,
                                            int degree,
                                            bool full_resolution,
@@ -28,42 +26,30 @@ nb::object minimal_presentation_for_target(nb::object target,
                                            bool verbose,
                                            bool keep_generators,
                                            bool use_cohomology) {
-  auto& input_wrapper = nb::cast<CanonicalWrapper&>(target);
+  const auto& input = *multipers::nanobind_helpers::cast_slicer(target);
   (void)verbose;
   if (keep_generators && use_cohomology) {
     throw std::invalid_argument(
         "2pac cohomology backend does not support keep_generators; use backend='2pac-homology'.");
   }
-  const auto algorithm = use_cohomology ? multipers::twopac_minpres_algorithm::cohomology
-                                        : multipers::twopac_minpres_algorithm::homology;
+  const auto algorithm =
+      use_cohomology ? multipers::twopac_minpres_algorithm::cohomology : multipers::twopac_minpres_algorithm::homology;
   const char* backend_name = use_cohomology ? "2pac" : "2pac-homology";
-  const bool effective_verbose_output = multipers::backend_log_policy::backend_log_enabled(
-      multipers::backend_log_policy::backend_log_bit::twopac);
+  const bool effective_verbose_output =
+      multipers::backend_log_policy::backend_log_enabled(multipers::backend_log_policy::backend_log_bit::twopac);
   return multipers::nanobind_helpers::build_minpres_slicer_output_for_target(
       target,
-      input_wrapper,
+      input,
       degree,
       keep_generators,
       backend_name,
       [&] {
         return multipers::twopac_minpres_contiguous_interface(
-            input_wrapper.get_slicer(),
-            degree,
-            full_resolution,
-            use_chunk,
-            use_clearing,
-            effective_verbose_output,
-            algorithm);
+            input, degree, full_resolution, use_chunk, use_clearing, effective_verbose_output, algorithm);
       },
       [&] {
         return multipers::twopac_minpres_with_generators_contiguous_interface(
-            input_wrapper.get_slicer(),
-            degree,
-            full_resolution,
-            use_chunk,
-            use_clearing,
-            effective_verbose_output,
-            algorithm);
+            input, degree, full_resolution, use_chunk, use_clearing, effective_verbose_output, algorithm);
       });
 }
 
@@ -97,19 +83,8 @@ NB_MODULE(_2pac_interface, m) {
         if (!multipers::twopac_interface_available()) {
           throw std::runtime_error("2pac interface is not available.");
         }
-        return multipers::nanobind_helpers::run_with_canonical_contiguous_f64_slicer_output(
-            slicer,
-            [&](const nb::object& target) {
-              return mtpi::minimal_presentation_for_target(
-                  target,
-                  degree,
-                  full_resolution,
-                  use_clearing,
-                  use_chunk,
-                  verbose,
-                  keep_generators,
-                  use_cohomology);
-            });
+        return mtpi::minimal_presentation_for_target(
+            slicer, degree, full_resolution, use_clearing, use_chunk, verbose, keep_generators, use_cohomology);
 #endif
       },
       "slicer"_a,

@@ -16,6 +16,7 @@
 #if !MULTIPERS_DISABLE_AIDA_INTERFACE
 #include "ext_interface/persistence_algebra_interface.hpp"
 #include "ext_interface/nanobind_registry_runtime.hpp"
+#include "gudhi/Persistence_provider_interface.h"
 #endif
 
 namespace nb = nanobind;
@@ -24,7 +25,7 @@ using namespace nb::literals;
 #if !MULTIPERS_DISABLE_AIDA_INTERFACE
 namespace mpendcurves {
 
-using CanonicalWrapper = multipers::nanobind_helpers::canonical_contiguous_f64_slicer_wrapper;
+using Gudhi::multi_persistence::Slicer;
 using index_point = std::array<std::int64_t, 2>;
 using index_curve = std::vector<index_point>;
 using index_curves = std::vector<std::vector<std::pair<std::int64_t, std::int64_t>>>;
@@ -158,12 +159,8 @@ inline void append_curve(index_curves& out, index_curve curve, bool sort) {
   }
 }
 
-inline auto aida_decomposition(const CanonicalWrapper& wrapper,
-                               int degree,
-                               bool aida_sort,
-                               bool verbose,
-                               bool progress) {
-  auto prepared = multipers::nanobind_helpers::extract_bifiltration_minpres_degree_block(wrapper, degree);
+inline auto aida_decomposition(const Slicer& slicer, int degree, bool aida_sort, bool verbose, bool progress) {
+  auto prepared = multipers::nanobind_helpers::extract_bifiltration_minpres_degree_block(slicer, degree);
   aida::AIDA_functor functor;
   functor.config.show_info = verbose;
   functor.config.sort_output = false;
@@ -173,7 +170,8 @@ inline auto aida_decomposition(const CanonicalWrapper& wrapper,
       functor, prepared.relation_grades, prepared.row_grades, prepared.relation_boundaries);
 }
 
-inline index_curves birth_curve_indices(const CanonicalWrapper& wrapper,
+inline index_curves birth_curve_indices(const Slicer& slicer,
+                                        int degree,
                                         const std::vector<std::int64_t>& inf_indices,
                                         bool include_infinite,
                                         bool sort,
@@ -183,15 +181,24 @@ inline index_curves birth_curve_indices(const CanonicalWrapper& wrapper,
   if (inf_indices.size() != 2) {
     throw std::invalid_argument("birth_curves expects two infinity sentinel indices.");
   }
-  const int degree = wrapper.get_min_pres_degree();
   if (degree < 0) {
     throw std::runtime_error("birth_curves expects a minimal presentation.");
   }
-  if (wrapper.get_number_of_parameters() != 2) {
+  if (slicer.get_number_of_parameters() != 2) {
     throw std::runtime_error("birth_curves is only compatible with 2-parameter minimal presentations.");
   }
 
-  const auto output = aida_decomposition(wrapper, degree, aida_sort, verbose, progress);
+  const auto output = [&] {
+    if (aida_sort) {
+      // The default backend, resolved once by the core instead of being instantiated in this image.
+      const Gudhi::multi_persistence::Backend_options options;
+      Slicer sorted(slicer.get_filtered_complex().colex().complex,
+                    options,
+                    multipers::persistence_provider::backend_factory(options));
+      return aida_decomposition(sorted, degree, aida_sort, verbose, progress);
+    }
+    return aida_decomposition(slicer, degree, aida_sort, verbose, progress);
+  }();
   const std::array<std::int64_t, 2> sentinel = {inf_indices[0], inf_indices[1]};
   index_curves out;
   out.reserve(output.size());
@@ -264,7 +271,7 @@ inline index_curve death_boundary_vertices(index_curve points,
 }
 
 #if !MULTIPERS_DISABLE_PERSISTENCE_ALGEBRA_INTERFACE
-inline index_curves death_curve_indices(const CanonicalWrapper& wrapper,
+inline index_curves death_curve_indices(const Slicer& slicer,
                                         int degree,
                                         const std::vector<std::int64_t>& inf_indices,
                                         bool include_infinite,
@@ -275,21 +282,16 @@ inline index_curves death_curve_indices(const CanonicalWrapper& wrapper,
   if (inf_indices.size() != 2) {
     throw std::invalid_argument("death_curves expects two infinity sentinel indices.");
   }
-  auto complex = multipers::persistence_algebra_death_curve_contiguous_interface(wrapper.get_slicer(), degree);
-  CanonicalWrapper death_wrapper;
-  multipers::build_slicer_from_complex(death_wrapper.get_slicer(), complex);
-  death_wrapper.set_min_pres_degree(degree);
-  death_wrapper.set_filtration_grid(wrapper.get_filtration_grid());
-  if (aida_sort) {
-    death_wrapper.sort_slicer_co_lexically();
-  }
+  auto complex = multipers::persistence_algebra_death_curve_contiguous_interface(slicer, degree);
+  if (aida_sort) complex = complex.colex().complex;
+  const Slicer death_slicer(std::move(complex));
 
-  const auto& dimensions = death_wrapper.get_slicer().get_dimensions();
+  const auto dimensions = death_slicer.topology_view().dimensions;
   if (std::find(dimensions.begin(), dimensions.end(), degree) == dimensions.end()) {
     return {};
   }
 
-  const auto output = aida_decomposition(death_wrapper, degree, aida_sort, verbose, progress);
+  const auto output = aida_decomposition(death_slicer, degree, aida_sort, verbose, progress);
   const std::array<std::int64_t, 2> sentinel = {inf_indices[0], inf_indices[1]};
   index_curves out;
   out.reserve(output.size());
@@ -355,16 +357,9 @@ NB_MODULE(_end_curves_interface, m) {
         (void)progress;
         throw std::runtime_error("Birth curves require AIDA support.");
 #else
-        nb::object target = multipers::nanobind_helpers::ensure_canonical_contiguous_f64_slicer_object(slicer);
-        if (aida_sort) {
-          // to copy only when necessary (even though sort_slicer_co_lexically also kind of copies for now, i.e. TODO )
-          if (nb::isinstance<multipers::nanobind_helpers::canonical_contiguous_f64_slicer_wrapper>(slicer)) {
-            target = nb::cast<mpendcurves::CanonicalWrapper&>(target).build_colexical_permuted_slicer(false);
-          } else {
-            nb::cast<mpendcurves::CanonicalWrapper&>(target).sort_slicer_co_lexically();
-          }
-        }
-        return mpendcurves::birth_curve_indices(nb::cast<const mpendcurves::CanonicalWrapper&>(target),
+        const auto& native = nb::cast<const mpendcurves::Slicer&>(slicer);
+        return mpendcurves::birth_curve_indices(native,
+                                                nb::cast<int>(slicer.attr("_pres_degree")),
                                                 inf_indices,
                                                 include_infinite,
                                                 sort,
@@ -405,15 +400,9 @@ NB_MODULE(_end_curves_interface, m) {
         if (!multipers::persistence_algebra_interface_available()) {
           throw std::runtime_error("Death curves require Persistence-Algebra support.");
         }
-        nb::object target = multipers::nanobind_helpers::ensure_canonical_contiguous_f64_slicer_object(slicer);
-        return mpendcurves::death_curve_indices(nb::cast<const mpendcurves::CanonicalWrapper&>(target),
-                                                degree,
-                                                inf_indices,
-                                                include_infinite,
-                                                sort,
-                                                aida_sort,
-                                                verbose,
-                                                progress);
+        const auto& native = nb::cast<const mpendcurves::Slicer&>(slicer);
+        return mpendcurves::death_curve_indices(
+            native, degree, inf_indices, include_infinite, sort, aida_sort, verbose, progress);
 #endif
       },
       "slicer"_a,

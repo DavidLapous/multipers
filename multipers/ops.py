@@ -26,6 +26,10 @@ def _graph_mph0_minimal_presentation(slicer, degree, full_resolution, auto_clean
     if len(slicer) == 0:
         out = slicer.astype(
             vineyard=not full_resolution,
+            kcritical=False,
+            dtype=np.int32
+            if np.dtype(slicer.dtype) == np.dtype(np.int32)
+            else np.float64,
             pers_backend="Matrix" if full_resolution else "Graph",
         )
         if out is slicer:
@@ -251,16 +255,28 @@ def normalize(filtered_complex, box=None):
     raise ValueError(f"Expected a Slicer or SimplexTreeMulti, got {type(filtered_complex)=}.")
 
 
-def _algebra_op(op, morphism, *, source=None, target=None, degree=None, backend="persistence-algebra"):
+def _algebra_op(
+    op,
+    morphism,
+    *,
+    source=None,
+    target=None,
+    degree=None,
+    backend="persistence-algebra",
+):
     """Run an algebra operation on an explicit degree-wise morphism."""
     if backend == "muphasa":
         return _muphasa_op(op, morphism, source=source, target=target, degree=degree)
     if backend not in {"persistence-algebra", "pa"}:
-        raise ValueError("Algebra operations support backend='persistence-algebra' or backend='muphasa'.")
+        raise ValueError(
+            "Algebra operations support backend='persistence-algebra' or backend='muphasa'."
+        )
     source, target, degree, columns = _parse_morphism(morphism, source, target, degree)
     from multipers import _persistence_algebra_interface
 
-    out = _persistence_algebra_interface.algebra_operation(op, source, target, *columns, degree)
+    out = _persistence_algebra_interface.algebra_operation(
+        op, source, target, *columns, degree
+    )
     out._mark_minpres(degree, is_minres=False)
     owner = source if op in {"kernel", "coimage"} else target
     if owner.is_squeezed:
@@ -270,7 +286,9 @@ def _algebra_op(op, morphism, *, source=None, target=None, degree=None, backend=
 
 def _muphasa_op(op, morphism, *, source=None, target=None, degree=None):
     if op not in {"kernel", "image"}:
-        raise NotImplementedError("Muphasa kernel/image are supported but cokernel/coimage are not yet bound.")
+        raise NotImplementedError(
+            "Muphasa kernel/image are supported but cokernel/coimage are not yet bound."
+        )
     source, target, degree, columns = _parse_morphism(morphism, source, target, degree)
     from multipers import _muphasa_interface
 
@@ -282,12 +300,16 @@ def _muphasa_op(op, morphism, *, source=None, target=None, degree=None):
     else:
         grid = source.get_filtration_grid("exact")
         if not _same_grid(grid, target.get_filtration_grid("exact")):
-            raise ValueError("Muphasa source/target exact filtration grids must be identical for algebra ops.")
+            raise ValueError(
+                "Muphasa source/target exact filtration grids must be identical for algebra ops."
+            )
         auto_grid = grid
         source_arg = source.grid_squeeze(grid)
         target_arg = target.grid_squeeze(grid)
     try:
-        out = _muphasa_interface.algebra_operation(op, source_arg, target_arg, *columns, degree)
+        out = _muphasa_interface.algebra_operation(
+            op, source_arg, target_arg, *columns, degree
+        )
     except RuntimeError as exc:
         if "only bound when the result is provably free" in str(exc):
             raise NotImplementedError(str(exc)) from exc
@@ -300,7 +322,14 @@ def _muphasa_op(op, morphism, *, source=None, target=None, degree=None):
     return out
 
 
-def kernel(morphism=None, *, source=None, target=None, degree=None, backend="persistence-algebra"):
+def kernel(
+    morphism=None,
+    *,
+    source=None,
+    target=None,
+    degree=None,
+    backend="persistence-algebra",
+):
     """Kernel of a 2-parameter finitely presented module morphism.
 
     Parameters
@@ -332,34 +361,73 @@ def kernel(morphism=None, *, source=None, target=None, degree=None, backend="per
         in ``degree + 1``. Kernel/coimage inherit source metadata; image/cokernel
         inherit target metadata. Squeezed source/target grids must match.
     """
-    return _algebra_op("kernel", morphism, source=source, target=target, degree=degree, backend=backend)
+    return _algebra_op(
+        "kernel", morphism, source=source, target=target, degree=degree, backend=backend
+    )
 
 
-def image(morphism=None, *, source=None, target=None, degree=None, backend="persistence-algebra"):
+def image(
+    morphism=None,
+    *,
+    source=None,
+    target=None,
+    degree=None,
+    backend="persistence-algebra",
+):
     """Image of a 2-parameter finitely presented module morphism.
 
     Inputs and output use the morphism/source/target/degree API
     documented in :func:`kernel`.
     """
-    return _algebra_op("image", morphism, source=source, target=target, degree=degree, backend=backend)
+    return _algebra_op(
+        "image", morphism, source=source, target=target, degree=degree, backend=backend
+    )
 
 
-def cokernel(morphism=None, *, source=None, target=None, degree=None, backend="persistence-algebra"):
+def cokernel(
+    morphism=None,
+    *,
+    source=None,
+    target=None,
+    degree=None,
+    backend="persistence-algebra",
+):
     """Cokernel of a 2-parameter finitely presented module morphism.
 
     Inputs and output use the morphism/source/target/degree API
     documented in :func:`kernel`.
     """
-    return _algebra_op("cokernel", morphism, source=source, target=target, degree=degree, backend=backend)
+    return _algebra_op(
+        "cokernel",
+        morphism,
+        source=source,
+        target=target,
+        degree=degree,
+        backend=backend,
+    )
 
 
-def coimage(morphism=None, *, source=None, target=None, degree=None, backend="persistence-algebra"):
+def coimage(
+    morphism=None,
+    *,
+    source=None,
+    target=None,
+    degree=None,
+    backend="persistence-algebra",
+):
     """Coimage of a 2-parameter finitely presented module morphism.
 
     Inputs and output use the morphism/source/target/degree API
     documented in :func:`kernel`.
     """
-    return _algebra_op("coimage", morphism, source=source, target=target, degree=degree, backend=backend)
+    return _algebra_op(
+        "coimage",
+        morphism,
+        source=source,
+        target=target,
+        degree=degree,
+        backend=backend,
+    )
 
 
 def _minimal_presentation_from_slicer(
@@ -623,8 +691,10 @@ def _finalize_minimal_presentation(
     new_slicer, slicer, degree, *, is_minres, auto_clean
 ):
     new_slicer._mark_minpres(degree, is_minres=is_minres)
-    new_slicer.filtration_grid = slicer.filtration_grid if slicer.is_squeezed else None
-    if new_slicer.is_squeezed and auto_clean:
+    new_slicer.filtration_grid = (
+        slicer.filtration_grid if slicer.is_squeezed or len(new_slicer) == 0 else None
+    )
+    if new_slicer.is_squeezed and auto_clean and len(new_slicer):
         new_slicer = new_slicer._clean_filtration_grid()
     return new_slicer
 
@@ -671,14 +741,14 @@ def minimal_presentation(
     `2pac-homology` (the original direct homology route), and `graph` (for
     graph-shaped presentations).
 
-    ``backend=None`` selects ``graph`` for H0, ``mpfree`` for higher homology
-    or ``keep_generators=True``, and Persistence-Algebra for an existing Module.
+    ``backend=None`` selects ``graph`` for H0 and ``mpfree`` for higher homology
+    or ``keep_generators=True``.
     Selection is per degree when ``degrees`` is supplied. The graph backend
     accepts finite two-parameter graph-shaped one-critical or explicit
     multicritical lifetimes directly, without ``one_criticalify``. Empty
-    lifetimes are absent; implicit Degree-Rips storage needs named corner
-    materialization. Non-graph incidence and ``keep_generators`` are rejected;
-    general algebraic presentations require an explicit compatible backend.
+    lifetimes are absent. Non-graph incidence and ``keep_generators`` are
+    rejected; general algebraic presentations require an explicit compatible
+    backend.
     ``full_resolution=True`` remains the default; :func:`minimal_resolution`
     names this request explicitly.
     """
@@ -741,9 +811,11 @@ def minimal_presentation(
     dimensions = np.asarray(slicer.get_dimensions(), dtype=np.int32)
     idx = np.searchsorted(dimensions, degree)
     if idx >= dimensions.shape[0] or dimensions[idx] != degree:
-        out = type(slicer)()
+        from multipers import Slicer
+
+        out = Slicer(slicer, return_type_only=True)()
         out._mark_minpres(degree, is_minres=full_resolution)
-        if slicer.is_squeezed:
+        if slicer.filtration_grid is not None:
             out.filtration_grid = slicer.filtration_grid
         return out
 
@@ -759,7 +831,7 @@ def minimal_presentation(
         keep_generators=keep_generators,
     )
     if len(out) == 0:
-        if slicer.is_squeezed:
+        if slicer.filtration_grid is not None:
             out.filtration_grid = slicer.filtration_grid
     return out
 
@@ -777,11 +849,9 @@ def minimal_resolution(
     use_clearing=True,
     keep_generators: bool = False,
 ):
-    """Compute a minimal free resolution, preserving the input domain.
+    """Compute a minimal free resolution as a Slicer.
 
     Equivalent to :func:`minimal_presentation` with ``full_resolution=True``.
-    Filtration inputs compute the selected homology; Module inputs minimize and
-    resolve their existing PA module. Legacy inputs keep their Slicer output.
     Backend restrictions and all other options are shared with that operation.
     """
     return minimal_presentation(

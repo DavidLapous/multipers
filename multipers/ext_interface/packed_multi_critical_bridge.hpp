@@ -6,6 +6,7 @@
 
 namespace multipers {
 
+// Native biparameter transport: grade_indptr counts two-coordinate rows, not scalars.
 struct packed_multi_critical_bridge_input {
   // Legacy jagged boundary representation — may be empty in CSR mode.
   std::vector<std::vector<uint32_t>> boundaries;

@@ -9,7 +9,7 @@
 #include "nanobind_array_utils.hpp"
 
 #if !MULTIPERS_DISABLE_GRAPHCODE_INTERFACE
-#include "ext_interface/nanobind_registry_runtime.hpp"
+#include "ext_interface/nanobind_minpres_degree_block.hpp"
 #endif
 
 namespace nb = nanobind;
@@ -18,20 +18,8 @@ using namespace nb::literals;
 #if !MULTIPERS_DISABLE_GRAPHCODE_INTERFACE
 namespace mpgc {
 
-using CanonicalWrapper = multipers::nanobind_helpers::canonical_contiguous_f64_slicer_wrapper;
-
 inline multipers::graphcode_interface_input input_from_slicer(nb::object slicer) {
-  nb::object target = multipers::nanobind_helpers::ensure_canonical_contiguous_f64_slicer_object(slicer);
-  const auto& wrapper = nb::cast<const CanonicalWrapper&>(target);
-  const int degree = wrapper.get_min_pres_degree();
-  if (degree < 0) {
-    throw std::runtime_error("graphcode expects a minimal-presentation slicer.");
-  }
-  if (wrapper.get_slicer().get_number_of_parameters() != 2) {
-    throw std::runtime_error("graphcode expects a 2-parameter minimal-presentation slicer.");
-  }
-
-  auto block = multipers::nanobind_helpers::extract_bifiltration_minpres_degree_block(wrapper, degree);
+  auto block = multipers::nanobind_helpers::extract_graphcode_minpres_degree_block(slicer);
   multipers::graphcode_interface_input input;
   input.row_grades = std::move(block.row_grades);
   input.relation_grades = std::move(block.relation_grades);

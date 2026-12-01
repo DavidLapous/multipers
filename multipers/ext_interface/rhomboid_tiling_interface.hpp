@@ -43,7 +43,7 @@ rhomboid_tiling_interface_output<index_type> rhomboid_tiling_to_slicer_interface
 namespace multipers {
 
 template <typename index_type>
-contiguous_f64_complex rhomboid_tiling_to_contiguous_slicer_interface(
+Gudhi::multi_persistence::Multi_parameter_filtered_complex rhomboid_tiling_to_contiguous_slicer_interface(
     const rhomboid_tiling_interface_input<index_type>& input,
     int k_max,
     int degree,
@@ -307,7 +307,7 @@ rhomboid_tiling_interface_output<index_type> rhomboid_tiling_to_slicer_interface
 
 #if !MULTIPERS_DISABLE_RHOMBOID_TILING_INTERFACE
 template <typename index_type>
-contiguous_f64_complex rhomboid_tiling_to_contiguous_slicer_interface(
+Gudhi::multi_persistence::Multi_parameter_filtered_complex rhomboid_tiling_to_contiguous_slicer_interface(
     const rhomboid_tiling_interface_input<index_type>& input,
     int k_max,
     int degree,
@@ -329,7 +329,7 @@ rhomboid_tiling_to_slicer_interface(const rhomboid_tiling_interface_input<index_
 
 #if !MULTIPERS_DISABLE_RHOMBOID_TILING_INTERFACE
 template <typename index_type>
-contiguous_f64_complex
+Gudhi::multi_persistence::Multi_parameter_filtered_complex
 rhomboid_tiling_to_contiguous_slicer_interface(const rhomboid_tiling_interface_input<index_type>&, int, int, bool) {
   throw std::runtime_error(
       "rhomboid_tiling interface is not available at compile time. Install/checkout "

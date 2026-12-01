@@ -21,25 +21,15 @@ using namespace nb::literals;
 #if !MULTIPERS_DISABLE_AIDA_INTERFACE
 namespace mpaida {
 
-using CanonicalWrapper = multipers::nanobind_helpers::canonical_contiguous_f64_slicer_wrapper;
-
-inline nb::object ensure_supported_target(nb::object slicer) {
-  return multipers::nanobind_helpers::ensure_canonical_contiguous_f64_slicer_object(slicer);
-}
-
-inline nb::object to_colexical_target(const nb::object& target) {
-  return nb::cast<const CanonicalWrapper&>(target).build_colexical_permuted_slicer(false);
-}
-
-multipers::nanobind_helpers::BifiltrationMinpresDegreeBlock build_input_from_slicer(const CanonicalWrapper& wrapper) {
-  const int degree = wrapper.get_min_pres_degree();
+multipers::nanobind_helpers::BifiltrationMinpresDegreeBlock build_input_from_slicer(const nb::object& target) {
+  const int degree = nb::cast<int>(target.attr("minpres_degree"));
   if (degree < 0) {
     throw std::runtime_error("AIDA takes a minimal presentation as an input.");
   }
-  if (wrapper.get_number_of_parameters() != 2) {
+  if (multipers::nanobind_helpers::cast_slicer(target)->get_number_of_parameters() != 2) {
     throw std::runtime_error("AIDA is only compatible with 2-parameter minimal presentations.");
   }
-  return multipers::nanobind_helpers::extract_bifiltration_minpres_degree_block(wrapper, degree);
+  return multipers::nanobind_helpers::extract_bifiltration_minpres_degree_block(target, degree);
 }
 
 template <typename Summand>
@@ -77,12 +67,12 @@ nb::object summand_to_slicer(nb::object target,
 
   auto complex = multipers::build_contiguous_f64_slicer_from_output(filtration_values, boundaries, dimensions);
 
-  nb::object out =
-      multipers::nanobind_helpers::build_canonical_contiguous_f64_slicer_object_from_complex(target, complex);
-  auto& out_wrapper = nb::cast<CanonicalWrapper&>(out);
-  out_wrapper.set_min_pres_degree(degree);
+  nb::object out = multipers::nanobind_helpers::build_slicer_object_from_complex(target, std::move(complex));
+  out.attr("_pres_degree") = degree;
+  out.attr("_is_minpres") = true;
+  out.attr("_is_minres") = false;
   if (is_squeezed) {
-    out_wrapper.set_filtration_grid(compact_grid);
+    out.attr("filtration_grid") = compact_grid;
   }
   return out;
 }
@@ -113,12 +103,14 @@ NB_MODULE(_aida_interface, m) {
 #if MULTIPERS_DISABLE_AIDA_INTERFACE
         throw std::runtime_error("AIDA interface is disabled at compile time.");
 #else
-        nb::object target = mpaida::ensure_supported_target(s);
+        const auto& native = *multipers::nanobind_helpers::cast_slicer(s);
+        nb::object target = s;
         if (sort) {
-          target = mpaida::to_colexical_target(target);
+          auto permuted = Gudhi::multi_persistence::build_permuted_slicer(native).first;
+          target = nb::cast(std::move(permuted));
+          multipers::nanobind_helpers::copy_slicer_python_state(s, target);
         }
-        const auto& target_wrapper = nb::cast<const mpaida::CanonicalWrapper&>(target);
-        auto prepared = mpaida::build_input_from_slicer(target_wrapper);
+        auto prepared = mpaida::build_input_from_slicer(target);
 
         aida::AIDA_functor functor;
         functor.config.show_info = verbose;
@@ -132,7 +124,6 @@ NB_MODULE(_aida_interface, m) {
         for (const auto& summand : output) {
           nb::object slicer = mpaida::summand_to_slicer(
               target, summand, prepared.degree, prepared.is_squeezed, prepared.filtration_grid);
-          slicer = multipers::nanobind_helpers::rewrap_slicer_output_to_original_type(s, target, slicer);
           out.append(slicer);
         }
         return out;

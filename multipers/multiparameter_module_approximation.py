@@ -39,10 +39,104 @@ AVAILABLE_MMA_FLOAT_DTYPES = tuple(
 )
 
 
+def _module_from_packed(
+    births, deaths, birth_offsets, death_offsets, degrees, *, upper_open=False, box=None
+):
+    """Construct an owning native module from packed birth and death corners.
+
+    ``births`` and ``deaths`` have shapes ``(B, p)`` and ``(D, p)`` with the
+    same positive parameter count ``p``. Each one-dimensional offset array has
+    length ``n + 1``, starts at zero, is nondecreasing, and ends at its corner
+    array's row count. ``degrees`` is one-dimensional with length ``n`` and
+    nonnegative int32-representable values. Every summand needs at least one
+    birth and death corner and nonempty support; omit empty summands. Duplicate,
+    dominated, and inactive corners are removed natively. An empty module uses
+    ``n = 0`` and corner arrays of shape ``(0, p)`` to retain its parameter count.
+
+    Corners must be real float32 or float64 arrays; float16 promotes to float64.
+    Mixed float32/float64 inputs use float64. Integer, complex, and extended-
+    precision corner arrays require an explicit caller conversion and are
+    otherwise rejected. An unavailable native dtype raises instead of falling
+    back to another dtype. Infinity is allowed in corners; NaN is rejected.
+
+    A summand's support is the intersection of the union of closed positive
+    birth cones with the union of negative death cones. Death cones are closed
+    by default. ``upper_open=True`` instead requires strict inequality in
+    *every* death coordinate, without epsilon or coordinate perturbations.
+    Positive finite rescaling and finite translations preserve this mode.
+    Distances and landscapes keep their existing numeric conventions: zero
+    distance alone does not establish membership on an open boundary.
+    Explicit-degree ``barcode2``/``barcodes2`` queries return one degree entry,
+    even for large labels. All-degree queries retain dense degree indexing;
+    select a degree when that axis would overflow the native dimension range.
+
+    ``box``, when supplied, has shape ``(2, p)`` with finite, ordered endpoints.
+    Otherwise a finite display box is inferred from the corners. This box is
+    for plotting only and never clips support. Inputs are transported as
+    C-contiguous arrays and must not be mutated during the synchronous native
+    construction, which releases the GIL. The returned module owns its data;
+    inputs may be mutated or released after construction returns.
+    """
+    births, deaths = np.asarray(births), np.asarray(deaths)
+    if any(
+        array.dtype.type not in (np.float16, np.float32, np.float64)
+        for array in (births, deaths)
+    ):
+        raise TypeError(
+            "Corners must contain real float32/float64-compatible coordinates."
+        )
+    if births.ndim != 2 or deaths.ndim != 2:
+        raise ValueError("Birth and death arrays must be two-dimensional.")
+    dtype = np.result_type(births.dtype, deaths.dtype)
+    dtype = np.dtype(np.float32 if dtype == np.dtype(np.float32) else np.float64)
+    cls = _MMA_CONSTRUCTORS.get(dtype)
+    if cls is None:
+        raise TypeError(f"Native modules for {dtype} are not enabled in this build.")
+
+    offsets = []
+    for values in (birth_offsets, death_offsets):
+        array = np.asarray(values)
+        if array.ndim != 1:
+            raise ValueError("Corner offsets must be one-dimensional.")
+        if array.dtype.kind not in "iu":
+            raise TypeError("Corner offsets must be integer arrays.")
+        if array.size and (array.min() < 0 or array.max() > np.iinfo(np.uint64).max):
+            raise ValueError("Corner offsets must be nonnegative uint64 values.")
+        offsets.append(np.ascontiguousarray(array, dtype=np.uint64))
+
+    degrees = np.asarray(degrees)
+    if degrees.ndim != 1:
+        raise ValueError("Degrees must be one-dimensional.")
+    if degrees.size:
+        if degrees.dtype.kind not in "iu":
+            raise TypeError("Degrees must be an integer array.")
+        if degrees.min() < 0 or degrees.max() > np.iinfo(np.int32).max:
+            raise ValueError("Degrees must be nonnegative int32 values.")
+    return cls._from_corners(
+        np.ascontiguousarray(births, dtype=dtype),
+        np.ascontiguousarray(deaths, dtype=dtype),
+        *offsets,
+        np.ascontiguousarray(
+            degrees, dtype=np.int32 if degrees.dtype == np.dtype(np.int32) else np.int64
+        ),
+        bool(upper_open),
+        None if box is None else np.ascontiguousarray(box, dtype=dtype),
+    )
+
+
+def _line_coordinates(times, directions, basepoints):
+    shape = np.broadcast_shapes(
+        np.shape(times), np.shape(directions), np.shape(basepoints)
+    )
+    displacement = np.zeros(shape, dtype=np.result_type(times, directions, basepoints))
+    np.multiply(times, directions, out=displacement, where=np.asarray(directions) != 0)
+    return displacement + basepoints
+
+
 def _module_bc_to_full(bcs, basepoint, direction=None):
     basepoint = np.asarray(basepoint)[None, None, :]
     direction = 1 if direction is None else np.asarray(direction)[None, None, :]
-    return tuple(bc[:, :, None] * direction + basepoint for bc in bcs)
+    return tuple(_line_coordinates(bc[:, :, None], direction, basepoint) for bc in bcs)
 
 
 def _module_threshold_bc(bc):
@@ -65,8 +159,11 @@ def _module_raw_barcodes_to_full(raw_barcodes, basepoints, directions):
         if bars.ndim == 3:
             out.append(
                 (
-                    bars[..., None] * directions[:, None, None, :]
-                    + basepoints[:, None, None, :],
+                    _line_coordinates(
+                        bars[..., None],
+                        directions[:, None, None, :],
+                        basepoints[:, None, None, :],
+                    ),
                     split_indices,
                 )
             )
@@ -75,15 +172,16 @@ def _module_raw_barcodes_to_full(raw_barcodes, basepoints, directions):
         key = (bars.shape[0], split_indices.tobytes())
         if key not in line_indices_by_dim:
             split_indices_int = split_indices.astype(np.intp, copy=False)
-            counts = np.diff(
-                np.concatenate(([0], split_indices_int, [bars.shape[0]]))
-            )
+            counts = np.diff(np.concatenate(([0], split_indices_int, [bars.shape[0]])))
             line_indices_by_dim[key] = np.repeat(np.arange(basepoints.shape[0]), counts)
         line_indices = line_indices_by_dim[key]
         out.append(
             (
-                bars[:, :, None] * directions[line_indices, None, :]
-                + basepoints[line_indices, None, :],
+                _line_coordinates(
+                    bars[:, :, None],
+                    directions[line_indices, None, :],
+                    basepoints[line_indices, None, :],
+                ),
                 split_indices,
             )
         )
@@ -291,6 +389,7 @@ def _module_barcode2(
     keep_inf: bool = True,
     full: bool = False,
 ):
+    """Restrict to one line; an explicit degree returns one degree entry."""
     return _module_barcodes(
         self,
         degree=degree,
@@ -316,6 +415,7 @@ def _module_barcodes(
     full: bool = False,
     squeeze: bool = False,
 ):
+    """Return fiber barcodes; only all-degree queries use dense degree indexing."""
     if box is None:
         box = self.box
     if basepoints is None:
@@ -348,7 +448,9 @@ def _module_barcodes(
         if backend_directions.ndim == 1:
             backend_directions = backend_directions.reshape(1, -1)
         if backend_directions.shape[0] == 1 and basepoints.shape[0] != 1:
-            backend_directions = np.broadcast_to(backend_directions, basepoints.shape).copy()
+            backend_directions = np.broadcast_to(
+                backend_directions, basepoints.shape
+            ).copy()
         if backend_directions.shape != basepoints.shape:
             raise ValueError(
                 "Basepoints and directions must have the same shape, or directions must be a single direction. "
@@ -509,6 +611,42 @@ def _normalized_coordinate_direction(grid) -> np.ndarray:
     return direction
 
 
+def _coordinate_slicer_for_mma(slicer: Slicer_type) -> Slicer_type:
+    if slicer._grade_encoding != "indexed":
+        return slicer.astype(dtype=np.float64)
+
+    from multipers._slicer_meta import Slicer
+
+    def numeric_coordinates(codes):
+        codes = np.asarray(codes)
+        values = np.asarray(codes, dtype=np.float64)
+        values[codes == -1] = -np.inf
+        values[codes == -2] = np.inf
+        return values
+
+    # Finite indices stay in coordinate space; the output alone uses the grid.
+    coordinates = slicer.get_filtrations()
+    coordinates = (
+        tuple(numeric_coordinates(row) for row in coordinates)
+        if slicer.is_kcritical
+        else numeric_coordinates(coordinates)
+    )
+    constructor = Slicer(
+        slicer,
+        return_type_only=True,
+        dtype=np.float64,
+        filtration_container="Multi_critical" if slicer.is_kcritical else "Contiguous",
+    )
+    out = constructor(slicer.get_boundaries(), slicer.get_dimensions(), coordinates)
+    out.filtration_grid = slicer.filtration_grid
+    out._generator_basis = slicer._generator_basis
+    if slicer.is_minpres:
+        out._mark_minpres(slicer.minpres_degree, is_minres=slicer.is_minres)
+    else:
+        out._mark_pres(slicer.pres_degree)
+    return out
+
+
 def _prepare_module_approximation_box(
     box: np.ndarray,
     swap_box_coords: np.ndarray,
@@ -614,7 +752,7 @@ def _module_approximation_single_input(
             unsqueeze_grid = mpg.sanitize_grid(
                 input.filtration_grid, numpyfy=True, add_inf=True
             )
-            input = input.astype(dtype=np.float64)
+            input = _coordinate_slicer_for_mma(input)
             if direction.size == 0:
                 direction = _normalized_coordinate_direction(unsqueeze_grid)
             if verbose:
@@ -779,9 +917,7 @@ def module_approximation(
         mod = constructor()
         mod.box = box
         for i, m in enumerate(modules):
-            mod.merge(
-                m, input[i].minpres_degree
-            )
+            mod.merge(m, input[i].minpres_degree)
         return mod
 
     if len(input) == 0:

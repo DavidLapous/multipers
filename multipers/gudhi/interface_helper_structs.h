@@ -18,11 +18,16 @@
 #define MP_PY_INTER_HELPER_STRUCTS_H_INCLUDED
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <stdexcept>
 #include <cstdint>
 #include <cstring>
+#include <limits>
+#include <type_traits>
+#include <variant>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -32,6 +37,8 @@
 
 #include <gudhi/Simplex_tree.h>
 #include <gudhi/Slicer.h>
+#include <gudhi/serialization_utils.h>
+#include <gudhi/Multi_persistence/utils.h>
 #include <python_interfaces/construction_utils.h>
 
 #include "interface_helpers.h"
@@ -118,8 +125,8 @@ struct Generator_basis_data {
         columnGrades(std::move(columnGrades_)),
         rowCellIndices(std::move(rowCellIndices_)) {}
 
-  template <class Complex, class GeneratorMatrix>
-  Generator_basis_data(const Complex& complex, int degree_, GeneratorMatrix& generatorMatrix)
+  template <class GeneratorMatrix>
+  Generator_basis_data(const Multi_parameter_filtered_complex& complex, int degree_, GeneratorMatrix& generatorMatrix)
       : degree(degree_),
         columns(generatorMatrix.columns.size()),
         rowBoundaries(generatorMatrix.row_indices.size()),
@@ -127,9 +134,9 @@ struct Generator_basis_data {
         columnGrades(generatorMatrix.column_grades),
         rowCellIndices(generatorMatrix.row_indices.size()) {
     nanobind::gil_scoped_release release;
-    const auto& dimensions = complex.get_dimensions();
-    const auto& boundaries = complex.get_boundaries();
-    const auto& filtrations = complex.get_filtration_values();
+    const auto dimensions = complex.get_dimensions();
+    const auto topology = complex.topology_view();
+    const auto& grades = complex.grades();
     std::vector<std::size_t> degreeIndices;
     degreeIndices.reserve(dimensions.size());
     for (std::size_t i = 0; i < dimensions.size(); ++i) {
@@ -137,24 +144,51 @@ struct Generator_basis_data {
         degreeIndices.push_back(i);
       }
     }
-    std::stable_sort(degreeIndices.begin(), degreeIndices.end(), [&](std::size_t a, std::size_t b) {
-      const auto& fa = filtrations[a];
-      const auto& fb = filtrations[b];
-      return fa(0, 1) < fb(0, 1) || (fa(0, 1) == fb(0, 1) && fa(0, 0) < fb(0, 0));
-    });
-
-    for (std::size_t i = 0; i < generatorMatrix.row_indices.size(); ++i) {
-      const auto row_idx = static_cast<std::size_t>(generatorMatrix.row_indices[i]);
-      if (row_idx >= degreeIndices.size()) {
-        throw std::runtime_error("generator-basis extraction failed: row index out of range.");
+    auto inspectGrades = [&](const auto& payload) {
+      using Scalar = typename std::remove_cvref_t<decltype(payload)>::value_type;
+      auto coordinate = [&](std::size_t cell, std::size_t parameter) -> Scalar {
+        const auto [first, last] = complex.corner_range(static_cast<Cell_id>(cell));
+        if (first == last || parameter >= grades.num_parameters)
+          throw std::runtime_error("generator-basis extraction failed: original row has no matching grade.");
+        const auto value = payload.at(first * grades.num_parameters + parameter);
+        if (grades.encoding == Grade_encoding::Indexed) {
+          if (value == -1) return std::numeric_limits<Scalar>::lowest();
+          if (value == -2) return std::numeric_limits<Scalar>::max();
+        }
+        return value;
+      };
+      std::stable_sort(degreeIndices.begin(), degreeIndices.end(), [&](std::size_t a, std::size_t b) {
+        const auto ay = coordinate(a, 1), by = coordinate(b, 1);
+        return ay < by || (ay == by && coordinate(a, 0) < coordinate(b, 0));
+      });
+      auto matchesGrade = [](Scalar value, auto grade) {
+        if constexpr (std::is_integral_v<Scalar>) {
+          using Input = std::remove_cvref_t<decltype(grade)>;
+          if constexpr (std::is_floating_point_v<Input>) {
+            const auto limit = std::ldexp(Input{1}, std::numeric_limits<Scalar>::digits);
+            if (!std::isfinite(grade) || std::trunc(grade) != grade || grade < -limit || grade >= limit) return false;
+          }
+          return value == Gudhi::python::_cast_to_int<Scalar>(
+                              grade, "generator-basis extraction failed: row grade is not exactly representable.");
+        } else {
+          return value == grade;
+        }
+      };
+      for (std::size_t i = 0; i < generatorMatrix.row_indices.size(); ++i) {
+        const auto row_idx = static_cast<std::size_t>(generatorMatrix.row_indices[i]);
+        if (row_idx >= degreeIndices.size())
+          throw std::runtime_error("generator-basis extraction failed: row index out of range.");
+        const auto& grade = generatorMatrix.row_grades[i];
+        if (!matchesGrade(coordinate(degreeIndices[row_idx], 0), grade.first) ||
+            !matchesGrade(coordinate(degreeIndices[row_idx], 1), grade.second))
+          throw std::runtime_error(
+              "generator-basis extraction failed: row grades do not match the original degree block.");
       }
-      const auto& filtration = filtrations[degreeIndices[row_idx]];
-      const auto& grade = generatorMatrix.row_grades[i];
-      if (filtration(0, 0) != grade.first || filtration(0, 1) != grade.second) {
-        throw std::runtime_error(
-            "generator-basis extraction failed: row grades do not match the original degree block.");
-      }
-    }
+    };
+    if (grades.encoding == Grade_encoding::Indexed)
+      inspectGrades(grades.grade_indices);
+    else
+      std::visit(inspectGrades, grades.physical_values);
 
     for (std::size_t i = 0; i < generatorMatrix.columns.size(); ++i) {
       columns[i].reserve(generatorMatrix.columns[i].size());
@@ -167,8 +201,9 @@ struct Generator_basis_data {
     for (std::size_t i = 0; i < generatorMatrix.row_indices.size(); ++i) {
       const auto rowIdx = static_cast<std::size_t>(generatorMatrix.row_indices[i]);
       const auto idx = degreeIndices[rowIdx];
-      rowBoundaries[i].reserve(boundaries[idx].size());
-      for (auto value : boundaries[idx]) {
+      const auto boundary = topology.boundary(static_cast<Cell_id>(idx));
+      rowBoundaries[i].reserve(boundary.size());
+      for (auto value : boundary) {
         rowBoundaries[i].push_back(Gudhi::python::_cast_to_int<Index>(
             value, "generator-basis extraction failed: row boundary index does not fit into uint32."));
       }
@@ -239,58 +274,22 @@ struct Generator_basis_data {
   }
 
   std::vector<std::vector<Index>> expand_cycle(const std::vector<Index>& cycle) const {
-    std::unordered_set<Index> activeRows;
-    for (Index genIdx : cycle) {
-      if (genIdx >= columns.size()) {
-        throw std::runtime_error("Representative cycle refers to a generator outside `_generator_basis`.");
-      }
-      for (Index rowIdx : columns[genIdx]) {
-        if (rowIdx >= rowBoundaries.size()) {
-          throw std::runtime_error("`_generator_basis` column support refers to a row outside `row_boundaries`.");
-        }
-        auto [it, inserted] = activeRows.insert(rowIdx);
-        if (!inserted) {
-          activeRows.erase(it);
-        }
-      }
-    }
-
+    const auto activeRows = _expanded_rows(cycle);
     std::vector<std::vector<Index>> out;
     out.reserve(activeRows.size());
-    for (Index rowIdx : activeRows) {
-      out.push_back(rowBoundaries[rowIdx]);
-    }
+    for (Index row : activeRows) out.push_back(rowBoundaries[row]);
     return out;
   }
 
-  std::vector<Index> expand_cycle_cell_ids(const std::vector<Index>& cycle) {
+  std::vector<Index> expand_cycle_cell_ids(const std::vector<Index>& cycle) const {
     if (rowCellIndices.size() != rowBoundaries.size()) {
       throw std::runtime_error(
           "`_generator_basis` does not contain complete `row_cell_indices`; "
           "use `expand_generator_basis=False` or rebuild it with the current Multipers version.");
     }
 
-    std::unordered_set<Index> activeRows;
-    for (Index genIdx : cycle) {
-      if (genIdx >= columns.size()) {
-        throw std::runtime_error("Representative cycle refers to a generator outside `_generator_basis`.");
-      }
-      for (Index rowIdx : columns[genIdx]) {
-        if (rowIdx >= rowCellIndices.size()) {
-          throw std::runtime_error("`_generator_basis` column support refers to a row outside `row_cell_indices`.");
-        }
-        auto [it, inserted] = activeRows.insert(rowIdx);
-        if (!inserted) {
-          activeRows.erase(it);
-        }
-      }
-    }
-
-    std::vector<Index> out;
-    out.reserve(activeRows.size());
-    for (Index row_idx : activeRows) {
-      out.push_back(rowCellIndices[row_idx]);
-    }
+    auto out = _expanded_rows(cycle);
+    for (Index& row : out) row = rowCellIndices[row];
     std::sort(out.begin(), out.end());
     if (std::adjacent_find(out.begin(), out.end()) != out.end()) {
       throw std::runtime_error("`_generator_basis.row_cell_indices` must identify distinct source cells.");
@@ -304,6 +303,25 @@ struct Generator_basis_data {
            ", row_cell_indices=" + std::to_string(rowCellIndices.size()) + ")";
   }
 
+ private:
+  std::vector<Index> _expanded_rows(const std::vector<Index>& cycle) const {
+    std::unordered_set<Index> activeRows;
+    for (Index generator : cycle) {
+      if (generator >= columns.size())
+        throw std::runtime_error("Representative cycle refers to a generator outside `_generator_basis`.");
+      for (Index row : columns[generator]) {
+        if (row >= rowBoundaries.size())
+          throw std::runtime_error("`_generator_basis` column support refers to a row outside `row_boundaries`.");
+        auto [it, inserted] = activeRows.insert(row);
+        if (!inserted) activeRows.erase(it);
+      }
+    }
+    std::vector<Index> out(activeRows.begin(), activeRows.end());
+    std::sort(out.begin(), out.end());
+    return out;
+  }
+
+ public:
   /**
    * @brief Serialize given value into the buffer at given pointer.
    *
@@ -313,12 +331,12 @@ struct Generator_basis_data {
    */
   friend char* serialize_value_to_char_buffer(const Generator_basis_data& value, char* start) {
     char* curr = start;
-    curr = serialize_value_to_char_buffer(value.degree, curr);
-    curr = serialize_value_to_char_buffer(value.columns, curr);
-    curr = serialize_value_to_char_buffer(value.rowBoundaries, curr);
-    curr = serialize_value_to_char_buffer(value.rowGrades, curr);
-    curr = serialize_value_to_char_buffer(value.columnGrades, curr);
-    curr = serialize_value_to_char_buffer(value.rowCellIndices, curr);
+    curr = ::Gudhi::serialize_value_to_char_buffer(value.degree, curr);
+    curr = ::Gudhi::serialize_value_to_char_buffer(value.columns, curr);
+    curr = ::Gudhi::serialize_value_to_char_buffer(value.rowBoundaries, curr);
+    curr = ::Gudhi::serialize_value_to_char_buffer(value.rowGrades, curr);
+    curr = ::Gudhi::serialize_value_to_char_buffer(value.columnGrades, curr);
+    curr = ::Gudhi::serialize_value_to_char_buffer(value.rowCellIndices, curr);
     return curr;
   }
 
@@ -331,12 +349,12 @@ struct Generator_basis_data {
    */
   friend const char* deserialize_value_from_char_buffer(Generator_basis_data& value, const char* start) {
     const char* curr = start;
-    curr = deserialize_value_from_char_buffer(value.degree, curr);
-    curr = deserialize_value_from_char_buffer(value.columns, curr);
-    curr = deserialize_value_from_char_buffer(value.rowBoundaries, curr);
-    curr = deserialize_value_from_char_buffer(value.rowGrades, curr);
-    curr = deserialize_value_from_char_buffer(value.columnGrades, curr);
-    curr = deserialize_value_from_char_buffer(value.rowCellIndices, curr);
+    curr = ::Gudhi::deserialize_value_from_char_buffer(value.degree, curr);
+    curr = ::Gudhi::deserialize_value_from_char_buffer(value.columns, curr);
+    curr = ::Gudhi::deserialize_value_from_char_buffer(value.rowBoundaries, curr);
+    curr = ::Gudhi::deserialize_value_from_char_buffer(value.rowGrades, curr);
+    curr = ::Gudhi::deserialize_value_from_char_buffer(value.columnGrades, curr);
+    curr = ::Gudhi::deserialize_value_from_char_buffer(value.rowCellIndices, curr);
     return curr;
   }
 
@@ -344,12 +362,12 @@ struct Generator_basis_data {
    * @brief Returns the serialization size of the given summand.
    */
   friend std::size_t get_serialization_size_of(const Generator_basis_data& value) {
-    std::size_t size = get_serialization_size_of(value.degree);
-    size += get_serialization_size_of(value.columns);
-    size += get_serialization_size_of(value.rowBoundaries);
-    size += get_serialization_size_of(value.rowGrades);
-    size += get_serialization_size_of(value.columnGrades);
-    size += get_serialization_size_of(value.rowCellIndices);
+    std::size_t size = ::Gudhi::get_serialization_size_of(value.degree);
+    size += ::Gudhi::get_serialization_size_of(value.columns);
+    size += ::Gudhi::get_serialization_size_of(value.rowBoundaries);
+    size += ::Gudhi::get_serialization_size_of(value.rowGrades);
+    size += ::Gudhi::get_serialization_size_of(value.columnGrades);
+    size += ::Gudhi::get_serialization_size_of(value.rowCellIndices);
     return size;
   }
 };
@@ -396,7 +414,7 @@ struct Compacted_squeezed_filtration_grid {
                                      const std::vector<std::vector<Index>>& usedCoordinates)
       : coordinates(usedCoordinates), remap(usedCoordinates.size()) {
     // special case of ndarray should be more efficient then general nanobind::iterable
-    if (nanobind::ndarray<> arr; nanobind::try_cast<nanobind::ndarray<>>(grid, arr, false)) {
+    if (nanobind::ndarray<nanobind::ro> arr; nanobind::try_cast<nanobind::ndarray<nanobind::ro>>(grid, arr, false)) {
       if (arr.ndim() != 2) throw nanobind::type_error("Expected a 2D grid.");
       _dispatch_dtype(
           grid,
@@ -421,22 +439,38 @@ struct Compacted_squeezed_filtration_grid {
         "Expected integer squeezed filtration coordinates for parameter " + std::to_string(parameter) + ".")));
   }
 
-  template <class MultiFiltrationValue, class PersistenceAlgorithm>
   static std::vector<std::vector<Index>> collect_used_squeezed_coordinates(
-      const Gudhi::multi_persistence::Slicer<MultiFiltrationValue, PersistenceAlgorithm>& slicer) {
+      const Gudhi::multi_persistence::Slicer& slicer) {
     const auto numParam = slicer.get_number_of_parameters();
     std::vector<std::vector<Index>> usedCoordinates(numParam);
     {
       nanobind::gil_scoped_release release;
-      for (const auto& f : slicer.get_filtration_values()) {
-        for (std::size_t g = 0; g < f.num_generators(); ++g) {
-          for (std::size_t p = 0; p < numParam; ++p) {
-            usedCoordinates[p].push_back(python::_cast_to_int<Index>(
-                f(g, p),
-                "Expected slicer integer squeezed filtration coordinates for parameter " + std::to_string(p) + "."));
+      const auto& grades = slicer.get_filtered_complex().grades();
+      auto collect = [&](const auto& payload) {
+        for (std::size_t i = 0; i < payload.size(); ++i) {
+          const auto parameter = i % numParam;
+          auto value = payload[i];
+          if constexpr (std::is_floating_point_v<decltype(value)>) {
+            if (value < -0x1p63 || value >= 0x1p63)
+              throw std::runtime_error("Expected slicer integer squeezed filtration coordinates for parameter " +
+                                       std::to_string(parameter) + ".");
           }
+          if constexpr (std::is_same_v<decltype(value), Grade_index>) {
+            if (grades.encoding == Grade_encoding::Indexed) {
+              if (value == -1) value = std::numeric_limits<Grade_index>::lowest();
+              if (value == -2) value = std::numeric_limits<Grade_index>::max();
+            }
+          }
+          usedCoordinates[parameter].push_back(
+              python::_cast_to_int<Index>(value,
+                                          "Expected slicer integer squeezed filtration coordinates for parameter " +
+                                              std::to_string(parameter) + "."));
         }
-      }
+      };
+      if (grades.encoding == Grade_encoding::Indexed)
+        collect(grades.grade_indices);
+      else
+        std::visit(collect, grades.physical_values);
     }
     return usedCoordinates;
   }

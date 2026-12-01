@@ -1,6 +1,6 @@
-"""Editable code-generation options for Tempita templates.
+"""Editable generation options for grade, SimplexTree and MMA scalar types.
 
-Comment/uncomment option IDs directly in this file.
+Persistence backends and columns are runtime choices, not generated types.
 Verbose C++/Python metadata is resolved from tools/codegen/_registry.py.
 """
 
@@ -10,34 +10,6 @@ VALUE_TYPES = [
     "float64",  # required for MMA
     "int64",
     "float32",
-]
-
-# Persistence matrix column IDs
-COLUMNS = [
-    "UNORDERED_SET",
-    # "INTRUSIVE_LIST",
-    # "INTRUSIVE_SET",
-    # "SET",
-    # "HEAP",
-    # "NAIVE_VECTOR",
-    # "VECTOR",
-    # "PHAT_VECTOR",
-    # "PHAT_BIT_TREE",
-    # "LIST",
-]
-
-# Backend IDs
-BACKENDS = [
-    "Matrix",  # default
-    "Graph",
-    # "Clement",
-    "GudhiCohomology",
-]
-
-# Vineyard support options
-VINE = [
-    True,  # needed for MMA
-    False,
 ]
 
 # k-critical options
@@ -53,31 +25,6 @@ FILTRATION_CONTAINERS = [
     # "Nested_container",
 ]
 
-# Aliases used by generated Python wrappers
+# Scalar aliases used by generated SimplexTree conversion wrappers.
 COARSENED_VALUE_TYPE = "int32"
 REAL_VALUE_TYPE = "float64"
-
-# Rule format (short style):
-#   "<lhs> => key=value[, key=value]"
-# where <lhs> can be:
-#   - short tokens: "Graph|Clement"
-#   - explicit key: "backend=Graph|Clement"
-RULES = [
-    "Degree_rips => kcritical=True",
-    "Clement => vine=True",
-    "GudhiCohomology => vine=False",
-    f"Graph|GudhiCohomology => column={COLUMNS[0]}",
-    "Graph => value_type=int32|float64",
-    "Graph => filtration_container=Flat_container",
-]
-
-# Hard requirements validated after RULES are applied.
-# Each entry means: at least one generated slicer must satisfy all key=value pairs.
-# This keeps bridge/coarsening assumptions explicit and editable from this file.
-DEFAULT_BRIDGE_COLUMN = COLUMNS[0] if COLUMNS else "INTRUSIVE_LIST"
-REQUIRED_SLICER_COMBINATIONS = [
-    f"backend=Matrix, vine=False, kcritical=False, value_type=float64, filtration_container=Flat_container, column={DEFAULT_BRIDGE_COLUMN}",
-    f"backend=Matrix, vine=False, kcritical=False, value_type=int32, filtration_container=Flat_container, column={DEFAULT_BRIDGE_COLUMN}",
-    f"backend=Matrix, vine=False, kcritical=True, value_type=float64, filtration_container=Flat_container, column={DEFAULT_BRIDGE_COLUMN}",
-    f"backend=Matrix, vine=False, kcritical=True, value_type=int32, filtration_container=Flat_container, column={DEFAULT_BRIDGE_COLUMN}",
-]

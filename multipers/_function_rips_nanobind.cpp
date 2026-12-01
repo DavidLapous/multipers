@@ -9,6 +9,7 @@
 #include <python_interfaces/numpy_utils.h>
 
 #include "ext_interface/nanobind_registry_helpers.hpp"
+#include "gudhi/Persistence_slices_interface.h"  // multipers::tmp_interface::Degree_rips_bifiltration
 
 namespace nb = nanobind;
 using namespace nb::literals;

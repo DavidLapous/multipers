@@ -12,7 +12,9 @@ from multipers.array_api import api_from_tensor, api_from_tensors
 from multipers.grids import Lstrategies, compute_grid
 from multipers.invariants.landscapes import persistence_landscape
 from multipers.multiparameter_module_approximation import module_approximation
-from multipers.point_measure import barcode_from_rank_sm as barcode_from_rank_signed_measure
+from multipers.point_measure import (
+    barcode_from_rank_sm as barcode_from_rank_signed_measure,
+)
 from ._utils import _as_slicer, _normalize_degrees
 from .end_curves import birth_curves, death_curves
 from .projected_barcode import projected_barcode
@@ -152,8 +154,7 @@ def _filter_barcode_by_persistence(barcode, min_persistence: float):
 
 def _filter_barcodes_by_persistence(barcodes, min_persistence: float):
     return tuple(
-        _filter_barcode_by_persistence(barcode, min_persistence)
-        for barcode in barcodes
+        _filter_barcode_by_persistence(barcode, min_persistence) for barcode in barcodes
     )
 
 
@@ -455,7 +456,9 @@ def rank_invariant(
             continue
 
         switched_points = points.copy()
-        np.negative(switched_points[:, death_slice], out=switched_points[:, death_slice])
+        np.negative(
+            switched_points[:, death_slice], out=switched_points[:, death_slice]
+        )
         rank = integrate_measure(
             switched_points,
             weights,
@@ -534,7 +537,11 @@ def graphcode(
     with _mp_logs.timings(
         "graphcode",
         enabled=verbose,
-        details={"degree": degree, "primary_parameter": primary_parameter, "slices": slices},
+        details={
+            "degree": degree,
+            "primary_parameter": primary_parameter,
+            "slices": slices,
+        },
     ) as timing:
         out = _graphcode_interface.graphcode(
             backend_slicer,
@@ -566,9 +573,15 @@ def _graphcode_array_output(
     primary_parameter: int = 1,
     coordinate_output: bool = False,
 ):
-    vertices = np.ascontiguousarray(np.asarray(out["vertices"], dtype=np.float64).reshape(-1, 4))
-    edges = np.ascontiguousarray(np.asarray(out["edges"], dtype=np.int64).reshape(-1, 2))
-    slice_values = np.ascontiguousarray(np.asarray(out["slice_values"], dtype=np.float64).reshape(-1))
+    vertices = np.ascontiguousarray(
+        np.asarray(out["vertices"], dtype=np.float64).reshape(-1, 4)
+    )
+    edges = np.ascontiguousarray(
+        np.asarray(out["edges"], dtype=np.int64).reshape(-1, 2)
+    )
+    slice_values = np.ascontiguousarray(
+        np.asarray(out["slice_values"], dtype=np.float64).reshape(-1)
+    )
     if api is None or grid is None or not coordinate_output:
         api = api_from_tensor(vertices)
         return {
@@ -586,10 +599,14 @@ def _graphcode_array_output(
         dtype=getattr(birth, "dtype", None),
         device=api.device(grid[primary_parameter]),
     )
-    vertex_slice_values = _graphcode_take_grid_values(api, grid[primary_parameter], vertices[:, 3])
+    vertex_slice_values = _graphcode_take_grid_values(
+        api, grid[primary_parameter], vertices[:, 3]
+    )
     return {
         "vertices": api.ascontiguous(
-            api.moveaxis(api.stack([birth, death, slice_index, vertex_slice_values]), 0, 1)
+            api.moveaxis(
+                api.stack([birth, death, slice_index, vertex_slice_values]), 0, 1
+            )
         ),
         "edges": api.astensor(
             edges,
@@ -601,6 +618,8 @@ def _graphcode_array_output(
             _graphcode_take_grid_values(api, grid[primary_parameter], slice_values)
         ),
     }
+
+
 def _graphcode_take_grid_values(api, axis, coordinates):
     axis = api.astensor(axis, contiguous=True)
     coordinates = np.asarray(coordinates, dtype=np.float64).reshape(-1)
@@ -690,7 +709,9 @@ def betti_degrees(resolution, degree: Optional[int] = None):
         starts = starts[:first_missing]
         ends = ends[:first_missing]
 
-    return tuple(filtrations[start:end] for start, end in zip(starts, ends, strict=True))
+    return tuple(
+        filtrations[start:end] for start, end in zip(starts, ends, strict=True)
+    )
 
 
 def betti_table(resolution, degree: Optional[int] = None):

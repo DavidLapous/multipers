@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import os
-from functools import reduce
-from operator import or_
+from functools import partial
 from typing import Any, Optional
 from warnings import warn
 
@@ -29,21 +28,12 @@ from multipers.grids import (
 )
 
 
-available_slicers = tuple(_nb.available_slicers)
-for _cls in available_slicers:
-    globals()[_cls.__name__] = _cls
-
-available_columns = {cls().col_type for cls in available_slicers}
-default_column_type = (
-    next(iter(available_columns)) if available_columns else "UNORDERED_SET"
-)
-available_dtype = {cls().dtype for cls in available_slicers}
-available_pers_backend = {cls().pers_backend for cls in available_slicers}
-available_filtration_container = {
-    cls().filtration_container for cls in available_slicers
-}
-
-Slicer_type = reduce(or_, available_slicers) if available_slicers else Any
+Slicer_type = _nb.Slicer
+available_columns = set(_nb.available_columns)
+default_column_type = "UNORDERED_SET"
+available_dtype = {np.dtype(dtype).type for dtype in _nb.available_dtype}
+available_pers_backend = set(_nb.available_pers_backend)
+available_filtration_container = set(_nb.available_filtration_container)
 _valid_dtype = Any
 _valid_pers_backend = str
 _column_type = str
@@ -93,7 +83,7 @@ def _astype(
     new_slicer = get_matrix_slicer(
         vineyard, kcritical, dtype, col, pers_backend, filtration_container
     )
-    if new_slicer is type(self):
+    if new_slicer.keywords == _nb._slicer_descriptor(self):
         return self
     return new_slicer(self)
 
@@ -134,7 +124,7 @@ def _get_filtrations(
             for current in out
         ]
     if len(out) == 0:
-        out = np.empty((0, len(grid)), dtype=np.int32)
+        out = np.asarray(out).reshape(0, len(grid))
     return evaluate_in_grid(
         np.asarray(out, dtype=np.int32).clip(None, grid_size - 1), grid
     )
@@ -224,7 +214,7 @@ def _bp_dir_to_2d(basepoints, directions, api):
 def _current_bc(self, keep_inf=True, full=False, basepoint=None, direction=None):
     bcs = tuple(np.asarray(stuff, dtype=self.dtype) for stuff in self.get_barcode())
     if not keep_inf:
-        inf_value = type(self)._inf_value
+        inf_value = self._inf_value
         bcs = tuple(
             np.asarray(
                 [a for a in stuff if a[1] < inf_value],
@@ -266,7 +256,7 @@ def _barcode_coordinates_to_values(
         line_coordinates,
         line_values,
     )
-    inf_coord = type(self)._inf_value
+    inf_coord = self._inf_value
     out = []
     for dim_barcode in barcode:
         raw_coords = np.asarray(dim_barcode)
@@ -382,18 +372,12 @@ def _persistence_on_lines(
         if api is None:
             api = api_from_tensors(basepoints, *self.filtration_grid)
         basepoints, directions = _bp_dir_to_2d(basepoints, directions, api)
-        coordinate_inf = np.asarray(
-            [len(axis) for axis in self.filtration_grid], dtype=np.int64
-        )
 
+        coordinate_inf = [len(axis) for axis in self.filtration_grid]
         if self.is_kcritical:
             filtration_indptr, points = self.get_filtrations(packed=True)
             if np.any(filtration_indptr[1:] == filtration_indptr[:-1]):
                 raise ValueError("Multicritical generators must have a critical grade.")
-            if self.filtration_container == "Flat":
-                missing_radius = np.isposinf(points[:, 0])
-                if missing_radius.any():
-                    points[missing_radius, 0] = coordinate_inf[0]
             fil = evaluate_in_grid(
                 points.astype(np.int64, copy=False),
                 self.filtration_grid,
@@ -411,7 +395,7 @@ def _persistence_on_lines(
                 ignore_infinite_filtration_values,
             )
         fil = evaluate_in_grid(
-            np.asarray(self.get_filtrations(), dtype=np.int64),
+            np.asarray(self.get_filtrations()),
             self.filtration_grid,
             input_inf_value=coordinate_inf,
         )
@@ -447,7 +431,7 @@ def _persistence_on_lines(
             ignore_infinite_filtration_values=ignore_infinite_filtration_values,
         )
         if not keep_inf:
-            inf_value = type(self)._inf_value
+            inf_value = self._inf_value
             out = tuple(
                 tuple(stuff[stuff[:, 1] < inf_value] for stuff in barcode)
                 for barcode in out
@@ -698,7 +682,7 @@ def _minpres(
     self,
     degree=-1,
     degrees=None,
-    backend=None,
+    backend="mpfree",
     force=True,
     auto_clean=True,
     full_resolution=True,
@@ -759,15 +743,13 @@ def _to_scc(
 
 
 def _unsqueeze(self, grid=None, inf_overflow=True):
-    if self.filtration_container == "Flat":
-        raise NotImplementedError("There is no reasonable implementation (yet).")
     grid = self.filtration_grid if grid is None else grid
     grid = sanitize_grid(grid, numpyfy=True, add_inf=inf_overflow)
 
     grid_size = np.array([len(g) for g in grid], dtype=np.int32)
 
     if self.is_kcritical:
-        indptr, grades_flat = self.get_filtrations(packed=True, raw=True)
+        indptr, grades_flat = self.get_filtrations(packed=True)
         grades_flat = np.asarray(grades_flat, dtype=np.int32).clip(None, grid_size - 1)
         evaluated_flat = evaluate_in_grid(grades_flat, grid)
         new_filtrations = np.split(evaluated_flat, indptr[1:-1])
@@ -839,8 +821,7 @@ def to_simplextree(s: Slicer_type, max_dim: int = -1):
     distinct facet boundaries referencing earlier generators. Invalid
     retained inputs raise ``ValueError``; higher dimensions are not validated.
     Source dtype, filtration container, criticality, and grade values are
-    preserved without repairing nonmonotone grades. Flat storage may expose
-    empty implicit degree slots rather than only finite support grades.
+    preserved without repairing nonmonotone grades.
     """
     from multipers.simplex_tree_multi import SimplexTreeMulti
 
@@ -855,7 +836,7 @@ def to_simplextree(s: Slicer_type, max_dim: int = -1):
 
 
 def _is_slicer(input) -> bool:
-    return any(isinstance(input, cls) for cls in available_slicers)
+    return isinstance(input, Slicer_type)
 
 
 def is_slicer(input, allow_minpres=True) -> bool:
@@ -897,7 +878,7 @@ def get_matrix_slicer(
     is_vineyard, is_k_critical, dtype, col, pers_backend, filtration_container
 ):
     try:
-        return _nb._get_slicer_class(
+        config = _nb._slicer_config(
             is_vineyard,
             is_k_critical,
             np.dtype(dtype).type,
@@ -905,6 +886,7 @@ def get_matrix_slicer(
             str(pers_backend),
             str(filtration_container),
         )
+        return partial(Slicer_type, **config)
     except ValueError as exc:
         raise ValueError(
             f"Unimplemented combo for {pers_backend} : {is_vineyard=}, {is_k_critical=}, {dtype=}, {col=}, {filtration_container=}"
@@ -944,9 +926,6 @@ def _install_python_api():
             "generator_maps",
             "generator_dimensions",
             "filtration_values",
-            "boundary_indptr",
-            "boundary_flat",
-            "grades_flat",
         )
 
         def __init__(self, *args, **kwargs):
@@ -974,38 +953,36 @@ def _install_python_api():
 
         return coarsen_on_grid
 
-    for cls in available_slicers:
-        cls.__init__ = with_cpu_inputs(cls.__init__)
-        cls.coarsen_on_grid_inplace = with_cpu_grid(cls.coarsen_on_grid_inplace)
-        if hasattr(cls, "coarsen_on_grid_copy"):
-            cls.coarsen_on_grid_copy = with_cpu_grid(cls.coarsen_on_grid_copy)
-        cls.__repr__ = _repr
-        # cls.__setstate__ = _setstate
-        cls.astype = _astype
-        cls.get_filtrations = _get_filtrations
-        cls.compute_persistence = _compute_persistence
-        cls.persistence_on_line = _persistence_on_line
-        cls.persistence_on_lines = _persistence_on_lines
-        cls.filtration_bounds = _filtration_bounds
-        cls.get_filtration_grid = _get_filtration_grid
-        cls.normalize_filtrations = _normalize_filtrations
-        cls.grid_squeeze = _grid_squeeze
-        cls._clean_filtration_grid = _clean_filtration_grid
-        cls.minpres = _minpres
-        cls.to_scc = _to_scc
-        cls.unsqueeze = _unsqueeze
-        cls.is_squeezed = property(_has_filtration_grid)
-        cls.info = property(_info)
-        cls.make_filtration_non_decreasing = cls._make_filtration_non_decreasing_raw
-        cls._simplify_filtration = cls._simplify_filtration_raw
+    cls = Slicer_type
+    cls.__init__ = with_cpu_inputs(cls.__init__)
+    cls.coarsen_on_grid_inplace = with_cpu_grid(cls.coarsen_on_grid_inplace)
+    if hasattr(cls, "coarsen_on_grid_copy"):
+        cls.coarsen_on_grid_copy = with_cpu_grid(cls.coarsen_on_grid_copy)
+    cls.__repr__ = _repr
+    cls.astype = _astype
+    cls.get_filtrations = _get_filtrations
+    cls.compute_persistence = _compute_persistence
+    cls.persistence_on_line = _persistence_on_line
+    cls.persistence_on_lines = _persistence_on_lines
+    cls.filtration_bounds = _filtration_bounds
+    cls.get_filtration_grid = _get_filtration_grid
+    cls.normalize_filtrations = _normalize_filtrations
+    cls.grid_squeeze = _grid_squeeze
+    cls._clean_filtration_grid = _clean_filtration_grid
+    cls.minpres = _minpres
+    cls.to_scc = _to_scc
+    cls.unsqueeze = _unsqueeze
+    cls.is_squeezed = property(_has_filtration_grid)
+    cls.info = property(_info)
+    cls.make_filtration_non_decreasing = cls._make_filtration_non_decreasing_raw
+    cls._simplify_filtration = cls._simplify_filtration_raw
+    cls.push_to_line = cls._push_to_line_raw
 
 
 _install_python_api()
 
 __all__ = [
-    *(cls.__name__ for cls in available_slicers),
     "Slicer_type",
-    "available_slicers",
     "available_columns",
     "default_column_type",
     "available_dtype",

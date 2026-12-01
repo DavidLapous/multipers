@@ -1,629 +1,1139 @@
 #ifndef MP_PY_SLICER_NANOBIND_H_INCLUDED
 #define MP_PY_SLICER_NANOBIND_H_INCLUDED
 
-#include <stdexcept>
-#include <cstdint>
+#include <bit>
 #include <memory>
-#include <utility>
+#include <sstream>
+#include <numeric>
 #include <string>
 #include <vector>
-#include <unordered_map>
-
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
-#include <nanobind/operators.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
 #include <nanobind/stl/optional.h>
-
-#include <gudhi/Multi_persistence/tensor_helpers.h>
+#include "ext_interface/nanobind_registry_helpers.hpp"
+#include "gudhi/Slicer_interface.h"
+#include "gudhi/Persistence_slices_interface.h"
+#include "gudhi/slicer_query_bindings.h"
+#include "gudhi/Module_interface.h"
+#include <gudhi/Projective_cover_kernel.h>
 #include <gudhi/Multi_persistence/Box.h>
-#include <gudhi/multiparameter_module_approximation.h>
-#include <gudhi/Module_interface.h>
+#include <gudhi/Multi_persistence/tensor_helpers.h>
 #include <gudhi/hilbert_signed_measure.h>
 #include <gudhi/rank_invariant.h>
-#include <gudhi/interface_helper_structs.h>
-#include <python_interfaces/numpy_utils.h>
-
-#include "ext_interface/nanobind_registry_helpers.hpp"
-#include "nanobind_object_utils.hpp"
+#include <gudhi/multiparameter_module_approximation.h>
+#include "nanobind_array_utils.hpp"
 
 namespace mpnb {
+namespace nb = nanobind;
+using namespace nb::literals;
+using namespace Gudhi::multi_persistence;
+using namespace multipers::slicer_bindings;
 
-using namespace nanobind::literals;  // for the "argname"_a
-using multipers::nanobind_helpers::SimplexTreeDescriptorList;
-using multipers::nanobind_helpers::SlicerDescriptorList;
-using multipers::nanobind_helpers::type_list;
-using multipers::nanobind_utils::numpy_dtype_type;
-using multipers::nanobind_helpers::dispatch_slicer_by_template_id;
-using multipers::nanobind_helpers::is_slicer_object;
-using multipers::nanobind_utils::template_id_of;
+inline nb::ndarray<nb::numpy, char> wrap_native_state_bytes(std::unique_ptr<char[]> buffer, std::size_t size) {
+  auto* data = buffer.get();
+  nb::capsule owner(data, [](void* pointer) noexcept { delete[] static_cast<char*>(pointer); });
+  buffer.release();
+  return nb::ndarray<nb::numpy, char>(data, {size}, owner);
+}
 
-inline void bind_generator_basis(nanobind::module_& m) {
-  using Generator_basis_data = Gudhi::multi_persistence::detail::Generator_basis_data;
-  using Index = Generator_basis_data::Index;  // std::uint32_t
-  using Grade = Generator_basis_data::Grade;  // double
-
-  nanobind::class_<Generator_basis_data>(m, "_GeneratorBasis")
-      .def(nanobind::init<int,
-                          std::vector<std::vector<Index>>,
-                          std::vector<std::vector<Index>>,
-                          std::vector<std::pair<Grade, Grade>>,
-                          std::vector<std::pair<Grade, Grade>>,
-                          std::vector<Index>>(),
+inline void bind_generator_basis(nb::module_& module) {
+  using Basis = detail::Generator_basis_data;
+  using Index = Basis::Index;
+  using Grade = Basis::Grade;
+  nb::class_<Basis>(module, "_GeneratorBasis")
+      .def(nb::init<int,
+                    std::vector<std::vector<Index>>,
+                    std::vector<std::vector<Index>>,
+                    std::vector<std::pair<Grade, Grade>>,
+                    std::vector<std::pair<Grade, Grade>>,
+                    std::vector<Index>>(),
            "degree"_a,
            "columns"_a,
            "row_boundaries"_a,
            "row_grades"_a = std::vector<std::pair<Grade, Grade>>{},
            "column_grades"_a = std::vector<std::pair<Grade, Grade>>{},
            "row_cell_indices"_a = std::vector<Index>{})
-      .def_prop_ro("degree", [](const Generator_basis_data& self) { return self.degree; })
-      .def_prop_ro("columns", [](const Generator_basis_data& self) { return self.columns; })
-      .def_prop_ro("row_boundaries", [](const Generator_basis_data& self) { return self.rowBoundaries; })
-      .def_prop_ro("row_grades", [](const Generator_basis_data& self) { return self.rowGrades; })
-      .def_prop_ro("column_grades", [](const Generator_basis_data& self) { return self.columnGrades; })
-      .def_prop_ro("row_cell_indices", [](const Generator_basis_data& self) { return self.rowCellIndices; })
-      .def("keys", &Generator_basis_data::get_keys)
-      .def("__getitem__",
-           [](const Generator_basis_data& self, const std::string& key) -> nanobind::object { return self[key]; })
-      .def(
-          "__contains__",
-          [](const Generator_basis_data&, const std::string& key) -> bool { return Generator_basis_data::is_key(key); })
-      .def("__repr__", &Generator_basis_data::to_str)
+      .def_prop_ro("degree", [](const Basis& value) { return value.degree; })
+      .def_prop_ro("columns", [](const Basis& value) { return value.columns; })
+      .def_prop_ro("row_boundaries", [](const Basis& value) { return value.rowBoundaries; })
+      .def_prop_ro("row_grades", [](const Basis& value) { return value.rowGrades; })
+      .def_prop_ro("column_grades", [](const Basis& value) { return value.columnGrades; })
+      .def_prop_ro("row_cell_indices", [](const Basis& value) { return value.rowCellIndices; })
+      .def("keys", &Basis::get_keys)
+      .def("__getitem__", [](const Basis& value, const std::string& key) { return value[key]; })
+      .def("__contains__", [](const Basis&, const std::string& key) { return Basis::is_key(key); })
+      .def("__repr__", &Basis::to_str)
       .def("__getstate__",
-           [](const Generator_basis_data& self) -> nanobind::ndarray<nanobind::numpy, char> {
-             std::size_t buffer_size;
-             std::unique_ptr<char[]> buffer;
-             {
-               nanobind::gil_scoped_release release;
-               buffer_size = get_serialization_size_of(self);
-               buffer.reset(new char[buffer_size]);
-               const char* end = serialize_value_to_char_buffer(self, buffer.get());
-               if (static_cast<std::size_t>(end - buffer.get()) != buffer_size)
-                 throw std::runtime_error("Invalid module serialization.");
-             }
-             return _wrap_as_numpy_array(std::move(buffer), buffer_size);
+           [](const Basis& value) {
+             const auto size = get_serialization_size_of(value);
+             auto buffer = std::make_unique<char[]>(size);
+             if (serialize_value_to_char_buffer(value, buffer.get()) != buffer.get() + size)
+               throw std::runtime_error("Invalid module serialization.");
+             return wrap_native_state_bytes(std::move(buffer), size);
            })
-      .def("__setstate__",
-           [](Generator_basis_data& self, nanobind::ndarray<const char, nanobind::ndim<1>, nanobind::numpy> state) {
-             new (&self)
-                 Generator_basis_data(Gudhi::multi_persistence::detail::deserialize_gen_basis_from_python(state));
-           });
-}
-
-template <class Target, typename Class, typename... SourceDesc1, typename... SourceDesc2>
-inline void bind_from_slicer_constructors(Class& cls, type_list<SourceDesc1...>, type_list<SourceDesc2...>) {
-  // (cls.def(nanobind::init<const typename SourceDesc1::interface&>()), ...);
-  // (cls.def(nanobind::init<typename SourceDesc2::interface_type&>()),
-  //  ...);
-
-  using CtorFn = void (*)(Target*, PyObject*);
-
-  cls.def("__init__", [](Target* self, nanobind::object b) {
-    if (b.is_none()) {
-      new (self) Target();
-      return;
-    }
-
-    // Built once (magic static), reused for the process lifetime.
-    static const std::unordered_map<PyTypeObject*, CtorFn> table = [] {
-      std::unordered_map<PyTypeObject*, CtorFn> t;
-
-      // Pack 1: direct interface types.
-      (t.emplace((PyTypeObject*)nanobind::type<typename SourceDesc1::interface>().ptr(),
-                 +[](Target* self, PyObject* obj) {
-                   using Interface = typename SourceDesc1::interface;
-                   const Interface& b = *nanobind::inst_ptr<Interface>(obj);
-                   new (self) Target(b);
-                 }),
-       ...);
-
-      // Pack 2: simplex tree interface_type wrapper types.
-      (t.emplace(
-           (PyTypeObject*)
-               nanobind::type<typename SourceDesc2::interface_type>()
-                   .ptr(),
-           +[](Target* self, PyObject* obj) {
-             using Interface = typename SourceDesc2::interface_type;
-             Interface& b = *nanobind::inst_ptr<Interface>(obj);
-             new (self) Target(b);
-           }),
-       ...);
-
-      return t;
-    }();
-
-    auto it = table.find(Py_TYPE(b.ptr()));
-    if (it == table.end()) {
-      throw nanobind::type_error("unsupported argument type for constructor");
-    }
-    it->second(self, b.ptr());
-  });
-}
-
-// template <typename Class, typename... SourceDesc>
-// inline void bind_from_simplex_tree_constructors(Class& cls, type_list<SourceDesc...>) {
-//   (cls.def(nanobind::init<typename SourceDesc::interface_type&>()),
-//    ...);
-// }
-
-template <class Target, typename Class, typename... SourceDesc>
-inline void bind_slicer_eq(Class& cls, type_list<SourceDesc...>) {
-  // (cls.def(
-  //      "__eq__",
-  //      [](const Target& a, const typename SourceDesc::interface& b) { return a == b; },
-  //      nanobind::is_operator()),
-  //  ...);
-  using CmpFn = bool (*)(const Target&, PyObject*);
-
-  cls.def("__eq__", [](const Target& a, nanobind::object b) -> nanobind::object {
-    // Built once (magic static), reused for the process lifetime.
-    static const std::unordered_map<PyTypeObject*, CmpFn> table = [] {
-      std::unordered_map<PyTypeObject*, CmpFn> t;
-      (t.emplace((PyTypeObject*)nanobind::type<typename SourceDesc::interface>().ptr(),
-                 +[](const Target& a, PyObject* obj) -> bool {
-                   // Exact type already confirmed by the table lookup,
-                   // so an unchecked pointer cast is safe here.
-                   using Interface = typename SourceDesc::interface;
-                   const Interface& b = *nanobind::inst_ptr<Interface>(obj);
-                   return a == b;
-                 }),
-       ...);
-      return t;
-    }();
-
-    auto it = table.find(Py_TYPE(b.ptr()));
-    if (it == table.end()) return nanobind::borrow(Py_NotImplemented);
-
-    return nanobind::cast(it->second(a, b.ptr()));
-  });
-}
-
-// template <class Target, typename Class, typename... SourceDesc>
-// inline void bind_from_slicer_copy(Class& cls, type_list<SourceDesc...>) {
-//   (cls.def("_copy_from_any",
-//            nanobind::overload_cast<const typename SourceDesc::interface&>(
-//                &Target::template copy<typename SourceDesc::concrete::Filtration_value,
-//                                       typename SourceDesc::concrete::Persistence>)),
-//    ...);
-// }
-
-// template <class Target, typename Class, typename... SourceDesc>
-// inline void bind_from_simplex_tree_copy(Class& cls, type_list<SourceDesc...>) {
-//   (cls.def(
-//        "_copy_from_any",
-//        nanobind::overload_cast<typename SourceDesc::interface_type>&>(
-//            &Target::template copy<typename SourceDesc::filtration_type>)),
-//    ...);
-// }
-
-template <class Slicer, typename Class>
-inline void bind_slicer_constructors(Class& cls) {
-  using T = typename Slicer::value_type;
-  using Tensor2D = nanobind::ndarray<const T, nanobind::ndim<2>>;
-
-  // default constructor
-  cls.def(nanobind::init<>());
-
-  // from cubical image
-  cls.def(nanobind::init<Tensor2D, const std::vector<unsigned int>&>());
-
-  // from file
-  cls.def(nanobind::init<const std::string&, int, bool, bool>(),
-          "path"_a,
-          "shift_dimension"_a,
-          "is_rivet_compatible"_a = false,
-          "is_reversed"_a = false);
-
-  // from containers
-  cls.def(nanobind::init<std::vector<std::vector<typename Slicer::Index>>,
-                         std::vector<typename Slicer::Dimension>,
-                         nanobind::object>(),
-          "generator_maps"_a,
-          "generator_dimensions"_a,
-          "filtration_values"_a);
-
-  // flat containers
-  cls.def(nanobind::init<nanobind::ndarray<const std::int64_t, nanobind::ndim<1>, nanobind::any_contig>,
-                         nanobind::ndarray<const std::int32_t, nanobind::ndim<1>, nanobind::any_contig>,
-                         nanobind::ndarray<const std::int32_t, nanobind::ndim<1>, nanobind::any_contig>,
-                         nanobind::ndarray<const double, nanobind::ndim<2>>>());
-
-  // constructors from all available slicers and simplex trees
-  // to make no problems with other possible single argument constructors, it always has to be last!
-  bind_from_slicer_constructors<Slicer>(cls, SlicerDescriptorList{}, SimplexTreeDescriptorList{});
-  // // constructors from all available simplex trees
-  // bind_from_simplex_tree_constructors(cls, SimplexTreeDescriptorList{});
-
-  // // handles None case, has to be bind last
-  // cls.def("__init__", [](Slicer* self, nanobind::handle arg) {
-  //   if (!arg.is_none()) throw nanobind::next_overload();
-  //   new (self) Slicer();
-  // });
-}
-
-template <class Slicer, typename Class>
-inline void bind_slicer_dunders(Class& cls) {
-  cls.def("__len__", &Slicer::size)
-      .def("__getstate__",
-           [](const Slicer& self) -> nanobind::tuple {
-             std::size_t buffer_size;
-             std::unique_ptr<char[]> buffer;
-             {
-               nanobind::gil_scoped_release release;
-               buffer_size = get_serialization_size_of(self);
-               buffer.reset(new char[buffer_size]);
-               const char* end = serialize_value_to_char_buffer(self, buffer.get());
-               if (static_cast<std::size_t>(end - buffer.get()) != buffer_size)
-                 throw std::runtime_error("Invalid slicer serialization.");
-             }
-             return nanobind::make_tuple(Slicer::SERIALIZATION_VERSION,
-                                         self.get_filtration_grid(),
-                                         _wrap_as_numpy_array(std::move(buffer), buffer_size));
-           })
-      .def("__setstate__", [](Slicer& self, nanobind::tuple state) {
-        new (&self) Slicer(Gudhi::multi_persistence::deserialize_slicer_from_python<Slicer>(state));
+      .def("__setstate__", [](Basis* value, nb::ndarray<const char, nb::ndim<1>, nb::numpy> state) {
+        new (value) Basis(detail::deserialize_gen_basis_from_python(state));
       });
-
-  //__eq__
-  bind_slicer_eq<Slicer>(cls, SlicerDescriptorList{});
-}
-
-template <class Slicer, typename Desc, typename Class>
-inline void bind_slicer_properties(Class& cls) {
-  cls.def_prop_rw("filtration_grid", &Slicer::get_filtration_grid, &Slicer::set_filtration_grid, "value"_a.none())
-      .def_prop_rw("minpres_degree",
-                   &Slicer::get_min_pres_degree,
-                   [](Slicer& self, int degree) { self.set_min_pres_degree(degree, self.is_min_res()); })
-      .def_prop_rw("is_minres", &Slicer::is_min_res, &Slicer::set_is_min_res)
-      .def_prop_rw(
-          "_generator_basis",
-          &Slicer::get_generator_basis,
-          [](Slicer& self, nanobind::object value) -> void {
-            if (nanobind::isinstance<nanobind::dict>(value)) {
-              self.set_generator_basis(nanobind::cast<nanobind::dict>(value));
-              return;
-            }
-            self.set_generator_basis(
-                nanobind::cast<std::optional<Gudhi::multi_persistence::detail::Generator_basis_data>>(value));
-          },
-          "value"_a.none())
-      .def_prop_ro("is_pres", &Slicer::is_pres)
-      .def_prop_ro("pres_degree", &Slicer::get_pres_degree)
-      .def_prop_ro("is_minpres", &Slicer::is_min_pres)
-      .def_prop_ro("num_generators", &Slicer::size)
-      .def_prop_ro("dimension", &Slicer::get_max_dimension)
-      .def_prop_ro("num_parameters", &Slicer::get_number_of_parameters)
-      .def_prop_ro("dtype", [](const Slicer&) -> nanobind::object { return numpy_dtype_type(Desc::dtype_name); })
-      .def_prop_ro("col_type", [](const Slicer&) -> std::string { return std::string(Desc::column_type); })
-      .def_prop_ro("filtration_container",
-                   [](const Slicer&) -> std::string { return std::string(Desc::filtration_container); })
-      .def_prop_ro("is_vine", [](const Slicer&) -> bool { return Desc::is_vine; })
-      .def_prop_ro("is_kcritical", [](const Slicer&) -> bool { return Desc::is_kcritical; })
-      .def_prop_ro("pers_backend", [](const Slicer&) -> std::string { return std::string(Desc::backend_type); })
-      .def_prop_ro("ftype", [](const Slicer&) -> std::string { return std::string(Desc::filtration_type); })
-      .def_prop_ro("_template_id", [](const Slicer&) -> int { return Desc::template_id; })
-      .def_ro_static("_inf_value", &Slicer::T_inf)
-      .def_ro_static("_minus_inf_value", &Slicer::T_m_inf);
-
-  cls.def("get_dimensions", &Slicer::get_dimensions)
-      .def(
-          "get_boundaries",
-          [](const Slicer& self, bool packed) -> nanobind::tuple {
-            if (packed) return self.get_flat_boundaries();
-            return self.get_boundaries();
-          },
-          "packed"_a = false)
-      .def("get_filtration",
-           &Slicer::get_filtration_value,
-           "idx"_a,
-           "copy_only_when_necessary"_a = true,
-           "raw"_a = false)
-      .def("get_filtrations_values",
-           [](Slicer& self) -> nanobind::ndarray<nanobind::numpy, typename Slicer::value_type> {
-             return nanobind::cast<nanobind::ndarray<nanobind::numpy, typename Slicer::value_type>>(
-                 self.get_all_filtration_values(true, false, false)[1]);
-           })
-      .def("_get_filtrations_impl",
-           &Slicer::get_all_filtration_values,
-           "packed"_a = false,
-           "view"_a = false,
-           "raw"_a = false)
-      .def("_mark_minpres", &Slicer::set_min_pres_degree, "degree"_a, "is_minres"_a = false)
-      .def("_mark_pres", [](Slicer& self, int degree) { self.set_is_pres(degree, false); });
-}
-
-template <class Slicer, typename Desc, typename Class>
-inline void bind_slicer_modifiers(Class& cls) {
-  using T = typename Slicer::value_type;
-  using Tensor1D = nanobind::ndarray<const T, nanobind::ndim<1>, nanobind::any_contig>;
-
-  cls.def("prune_above_dimension", &Slicer::prune_above_dimension)
-      .def("coarsen_on_grid_inplace",
-           nanobind::overload_cast<const std::vector<Tensor1D>&, bool>(&Slicer::template coarsen_on_grid<T>),
-           nanobind::rv_policy::reference_internal)
-      .def("coarsen_on_grid_inplace",
-           nanobind::overload_cast<const std::vector<std::vector<T>>&, bool>(&Slicer::template coarsen_on_grid<T>),
-           nanobind::rv_policy::reference_internal)
-      .def("to_colexical", &Slicer::build_colexical_permuted_slicer, "return_permutation"_a = false)
-      .def("permute_generators", &Slicer::build_slicer_as_permutation)
-      .def("push_to_line", &Slicer::template push_to_line<T>, "basepoint"_a, "direction"_a = nanobind::none())
-      .def("initialize_persistence_computation",
-           &Slicer::initialize_persistence_computation,
-           "ignore_infinite_filtration_values"_a = true)
-      .def("update_persistence_computation",
-           &Slicer::update_persistence_computation,
-           "ignore_infinite_filtration_values"_a = false)
-      .def("get_barcode", &Slicer::get_barcode)
-      .def("get_barcode_idx", &Slicer::get_barcode_as_indices)
-      .def("_compute_persistence_on_slices",
-           &Slicer::compute_persistence_on_slices,
-           "values"_a,
-           "ignore_infinite_filtration_values"_a = true)
-      .def("_landscapes_on_grid",
-           &Slicer::template compute_landscapes_on_grid<T>,
-           "xgrid"_a,
-           "ygrid"_a,
-           "direction"_a,
-           "stride_i"_a,
-           "stride_j"_a,
-           "dt"_a,
-           "degree"_a,
-           "ks"_a,
-           "n_jobs"_a = 0,
-           "ignore_infinite_filtration_values"_a = true)
-      .def("_make_filtration_non_decreasing_raw", &Slicer::make_filtration_non_decreasing)
-      .def("_simplify_filtration_raw", &Slicer::simplify_all_filtration_values)
-      .def("_normalize_filtrations_raw",
-           &Slicer::template normalize_filtration_values<double>,
-           "box"_a = nanobind::none())
-      .def("_clean_filtration_grid_raw", &Slicer::clean_filtration_grid);
-
-  // bind_from_slicer_copy<Slicer>(cls, SlicerDescriptorList{});
-  // bind_from_simplex_tree_copy<Slicer>(cls, SimplexTreeDescriptorList{});
-  cls.def("copy", [](const Slicer& self) -> Slicer { return Slicer(self); });
-
-  if constexpr (Desc::has_grid_methods) {
-    cls.def("coarsen_on_grid_copy", &Slicer::template build_coarsen_on_grid<T>)
-        .def(
-            "compute_kernel_projective_cover", &Slicer::build_from_projective_cover_kernel, "dim"_a = nanobind::none());
-  }
-
-  if constexpr (Desc::is_vine) {
-    using Persistence = typename Desc::concrete::Persistence;
-    if constexpr (Persistence::has_rep_cycles) {
-      cls.def("get_representative_cycles",
-              &Slicer::get_representative_cycles,
-              "update"_a = true,
-              "dim"_a = nanobind::none(),
-              "idx"_a = nanobind::none(),
-              "intersect_points"_a = nanobind::none())
-          .def("get_most_persistent_cycles",
-               &Slicer::get_most_persistent_cycles,
-               "dim"_a = 1,
-               "n"_a = 1,
-               "update"_a = true,
-               "idx"_a = false);
-    }
-  }
-}
-
-template <class Slicer, typename Class>
-inline void bind_slicer_io(Class& cls) {
-  cls.def("_info_string", &Slicer::to_string)
-      .def("_to_scc_raw",
-           &Slicer::write_to_scc_file,
-           "path"_a,
-           "degree"_a = -1,
-           "rivet_compatible"_a = false,
-           "ignore_last_generators"_a = false,
-           "strip_comments"_a = false,
-           "reverse"_a = false);
-}
-
-template <typename Desc>
-inline void bind_slicer_class(nanobind::module_& m, nanobind::list& available_slicers) {
-  using Slicer = typename Desc::interface;
-
-  // Disable nanobind's cached constructor call so Python's __init__ prepares inputs.
-  // Py_tp_vectorcall is slot 82; nanobind supports it before CPython exposes the name.
-  static constexpr PyType_Slot type_slots[] = {{82, nullptr}, {0, nullptr}};
-  auto cls = nanobind::class_<Slicer>(m, Desc::python_name.data(), nanobind::type_slots(type_slots));
-
-  bind_slicer_constructors<Slicer>(cls);
-  bind_slicer_dunders<Slicer>(cls);
-  bind_slicer_properties<Slicer, Desc>(cls);
-  bind_slicer_modifiers<Slicer, Desc>(cls);
-  bind_slicer_io<Slicer>(cls);
-
-  available_slicers.append(cls);
-}
-
-template <typename... Desc>
-inline void bind_all_slicers(type_list<Desc...>, nanobind::module_& m, nanobind::list& available_slicers) {
-  (bind_slicer_class<Desc>(m, available_slicers), ...);
-}
-
-/////////////////////// free methods
-
-inline bool has_slicer_template_id(const nanobind::handle& input) { return is_slicer_object(input); }
-
-template <typename T, typename I>
-inline nanobind::tuple compute_hilbert_signed_measure(nanobind::handle slicer,
-                                                      const std::vector<I>& grid_shape,
-                                                      const std::vector<I>& degrees,
-                                                      bool zero_pad,
-                                                      int n_jobs,
-                                                      bool verbose,
-                                                      bool ignore_inf) {
-  if (!has_slicer_template_id(slicer)) {
-    throw std::runtime_error("Unsupported slicer type.");
-  }
-  for (const auto extent : grid_shape) {
-    if (extent <= I{zero_pad ? 1 : 0}) [[unlikely]] {
-      throw std::runtime_error("Internal error: invalid Hilbert grid shape.");
-    }
-  }
-  return dispatch_slicer_by_template_id(template_id_of(slicer), [&]<typename D>() -> nanobind::tuple {
-    auto& wrapper = nanobind::cast<typename D::interface&>(slicer);
-    if (wrapper.get_number_of_parameters() < 2)
-      throw std::logic_error("Not implemented for " + std::to_string(wrapper.get_number_of_parameters()) +
-                             " < 2 parameters.");
-    if (grid_shape.size() != wrapper.get_number_of_parameters()) [[unlikely]]
-      throw std::runtime_error("Internal error: invalid Hilbert grid shape.");
-    Gudhi::multi_persistence::Signed_measure<I, T> sm;
-    {
-      nanobind::gil_scoped_release release;
-      sm = Gudhi::multi_persistence::compute_hilbert_signed_measure<T, I>(
-          wrapper.get_slicer(), grid_shape, degrees, zero_pad, ignore_inf, verbose, n_jobs);
-    }
-    return nanobind::make_tuple(
-        _wrap_as_numpy_array(
-            std::move(sm.coordinates), sm.coordinates.size() / sm.numberOfParameters, sm.numberOfParameters),
-        _wrap_as_numpy_array(std::move(sm.values), sm.values.size()));
-  });
-}
-
-template <typename T, typename I>
-inline nanobind::tuple compute_hilbert_signed_measure_sparse(nanobind::handle slicer,
-                                                             const std::vector<I>& grid_shape,
-                                                             const std::vector<I>& degrees,
-                                                             bool zero_pad,
-                                                             int n_jobs,
-                                                             bool ignore_inf,
-                                                             bool verbose) {
-  if (!has_slicer_template_id(slicer)) {
-    throw std::runtime_error("Unsupported slicer type.");
-  }
-  for (const auto extent : grid_shape) {
-    if (extent <= I{zero_pad ? 1 : 0}) [[unlikely]] {
-      throw std::runtime_error("Internal error: invalid sparse Hilbert grid shape.");
-    }
-  }
-  return dispatch_slicer_by_template_id(template_id_of(slicer), [&]<typename D>() -> nanobind::tuple {
-    auto& wrapper = nanobind::cast<typename D::interface&>(slicer);
-    if (wrapper.get_number_of_parameters() < 2)
-      throw std::logic_error("Not implemented for " + std::to_string(wrapper.get_number_of_parameters()) +
-                             " < 2 parameters.");
-    if (grid_shape.size() != wrapper.get_number_of_parameters()) [[unlikely]]
-      throw std::runtime_error("Internal error: invalid Hilbert grid shape.");
-    Gudhi::multi_persistence::Signed_measure<I, T> sm;
-    {
-      nanobind::gil_scoped_release release;
-      sm = Gudhi::multi_persistence::compute_sparse_hilbert_signed_measure<T, I>(
-          wrapper.get_slicer(), grid_shape, degrees, zero_pad, ignore_inf, verbose, n_jobs);
-    }
-    return nanobind::make_tuple(
-        _wrap_as_numpy_array(
-            std::move(sm.coordinates), sm.coordinates.size() / sm.numberOfParameters, sm.numberOfParameters),
-        _wrap_as_numpy_array(std::move(sm.values), sm.values.size()));
-  });
-}
-
-template <typename T, typename I>
-inline nanobind::tuple compute_rank_tensor(nanobind::handle slicer,
-                                           const std::vector<I>& grid_shape,
-                                           const std::vector<I>& degrees,
-                                           int n_jobs,
-                                           bool ignore_inf) {
-  if (!has_slicer_template_id(slicer)) {
-    throw std::runtime_error("Unsupported slicer type.");
-  }
-  return dispatch_slicer_by_template_id(template_id_of(slicer), [&]<typename D>() -> nanobind::tuple {
-    auto& wrapper = nanobind::cast<typename D::interface&>(slicer);
-    if (grid_shape.size() != wrapper.get_number_of_parameters()) [[unlikely]] {
-      throw std::runtime_error("Internal error: invalid fixed rank tensor shape dispatch.");
-    }
-    std::pair<std::vector<T>, std::vector<I>> tensor;
-    {
-      nanobind::gil_scoped_release release;
-      tensor = Gudhi::multi_persistence::compute_rank_invariant<T, I>(
-          wrapper.get_slicer(), grid_shape, degrees, ignore_inf, n_jobs);
-    }
-    return nanobind::make_tuple(_wrap_as_numpy_array(std::move(tensor.first), tensor.first.size()),
-                                _wrap_as_numpy_array(std::move(tensor.second), tensor.second.size()));
-  });
-}
-
-template <typename T, typename I>
-inline nanobind::tuple compute_rank_signed_measure_sparse(nanobind::handle slicer,
-                                                          const std::vector<I>& grid_shape,
-                                                          const std::vector<I>& degrees,
-                                                          bool zero_pad,
-                                                          int n_jobs,
-                                                          bool ignore_inf) {
-  if (!has_slicer_template_id(slicer)) {
-    throw std::runtime_error("Unsupported slicer type.");
-  }
-  return dispatch_slicer_by_template_id(template_id_of(slicer), [&]<typename D>() -> nanobind::tuple {
-    auto& wrapper = nanobind::cast<typename D::interface&>(slicer);
-    if (grid_shape.size() != wrapper.get_number_of_parameters()) [[unlikely]] {
-      throw std::runtime_error("Internal error: invalid fixed rank tensor shape dispatch.");
-    }
-    Gudhi::multi_persistence::Signed_measure<I, T> sm;
-    {
-      nanobind::gil_scoped_release release;
-      sm = Gudhi::multi_persistence::compute_sparse_rank_signed_measure<T, I>(
-          wrapper.get_slicer(), grid_shape, degrees, zero_pad, ignore_inf, n_jobs);
-    }
-    return nanobind::make_tuple(
-        _wrap_as_numpy_array(
-            std::move(sm.coordinates), sm.coordinates.size() / sm.numberOfParameters, sm.numberOfParameters),
-        _wrap_as_numpy_array(std::move(sm.values), sm.values.size()));
-  });
-}
-
-template <typename Desc, typename T>
-inline Gudhi::multi_persistence::Module_interface<T> module_approximation_from_desc(
-    typename Desc::interface& wrapper,
-    const std::vector<T>& direction,
-    T max_error,
-    nanobind::ndarray<const T, nanobind::ndim<2>, nanobind::c_contig> box_array,
-    bool threshold,
-    bool complete,
-    bool verbose,
-    int n_jobs) {
-  if constexpr (!Desc::enable_module_approximation) {
-    throw std::runtime_error("Unsupported slicer type for module approximation.");
-  } else {
-    Gudhi::multi_persistence::Module<T> mod;
-    Numpy_2d_span boxView(box_array);
-    {
-      nanobind::gil_scoped_release release;
-      mod = Gudhi::multi_persistence::multiparameter_module_approximation(
-          wrapper.get_slicer(), max_error, boxView[0], boxView[1], direction, threshold, complete, verbose, n_jobs);
-    }
-    // works because c_contig
-    std::vector<T> box(box_array.data(), box_array.data() + box_array.shape(0) * box_array.stride(0));
-    return {std::move(mod), std::move(box)};
-  }
 }
 
 template <typename T>
-inline Gudhi::multi_persistence::Module_interface<T> compute_module_approximation_from_slicer(
-    nanobind::handle slicer,
-    const std::vector<T>& direction,
-    T max_error,
-    nanobind::ndarray<const T, nanobind::ndim<2>, nanobind::c_contig> box_array,
+std::vector<std::vector<T>> matrix_from_python(nb::handle input) {
+  require_cpu(input);
+  std::vector<std::vector<T>> rows;
+  if (map_original_array<2>(input, [&](const auto& view) {
+        rows.resize(view.shape(0));
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+          rows[i].resize(view.shape(1));
+          for (std::size_t p = 0; p < view.shape(1); ++p) rows[i][p] = checked_input_value<T>(view(i, p));
+        }
+      }))
+    return rows;
+  if (!nb::isinstance<nb::iterable>(input) || nb::isinstance<nb::str>(input))
+    throw nb::type_error("Numeric inputs must be arrays or numeric iterables.");
+  for (auto row : nb::borrow<nb::iterable>(input)) rows.push_back(vector_from_python<T>(row));
+  return rows;
+}
+
+inline std::vector<double> scalar_slice_from_python(nb::handle input) {
+  require_cpu(input);
+  nb::object buffer = nb::borrow<nb::object>(input);
+  nb::ndarray<nb::ro> array;
+  if (!nb::try_cast(buffer, array, false)) {
+    buffer = nb::module_::import_("numpy").attr("asarray")(buffer);
+    array = nb::cast<nb::ndarray<nb::ro>>(buffer);
+  }
+  if (array.ndim() != 1) throw nb::type_error("Scalar slices must be one-dimensional.");
+  const auto dtype = array.dtype();
+  const auto scalar = dtype == nb::dtype<std::int32_t>()   ? Grade_scalar::Int32
+                      : dtype == nb::dtype<std::int64_t>() ? Grade_scalar::Int64
+                      : dtype == nb::dtype<float>()        ? Grade_scalar::Float32
+                      : dtype == nb::dtype<double>()
+                          ? Grade_scalar::Float64
+                          : throw nb::type_error("Scalar slices require int32, int64, float32 or float64 values.");
+  return dispatch_grade_scalar(scalar, [&]<typename T>() {
+    const auto values = nb::cast<nb::ndarray<const T, nb::ndim<1>>>(buffer).view();
+    std::vector<double> result(array.size());
+    for (std::size_t i = 0; i < result.size(); ++i) {
+      const T value = values(i);
+      if constexpr (std::is_integral_v<T>) {
+        if (value == Gudhi::multi_filtration::detail::MF_T_inf<T>) {
+          result[i] = std::numeric_limits<double>::infinity();
+          continue;
+        }
+        if (value == Gudhi::multi_filtration::detail::MF_T_m_inf<T>) {
+          result[i] = -std::numeric_limits<double>::infinity();
+          continue;
+        }
+        if constexpr (sizeof(T) == sizeof(std::int64_t)) {
+          const auto magnitude =
+              value < 0 ? std::uint64_t(0) - static_cast<std::uint64_t>(value) : static_cast<std::uint64_t>(value);
+          const auto bits = std::bit_width(magnitude);
+          if (bits > 53 && (magnitude & ((std::uint64_t(1) << (bits - 53)) - 1)))
+            throw std::overflow_error("Scalar slice integer cannot be represented exactly by the numerical worker.");
+        }
+      }
+      result[i] = static_cast<double>(value);
+    }
+    return result;
+  });
+}
+
+struct Numeric_grid_input {
+  std::vector<nb::object> buffers;
+  std::vector<Numeric_axis_view> axes;
+};
+
+inline Numeric_grid_input numeric_grid_from_python(nb::handle grid) {
+  require_cpu(grid);
+  Numeric_grid_input result;
+  for (auto axis : nb::borrow<nb::iterable>(grid)) {
+    require_cpu(axis);
+    nb::object buffer = nb::borrow<nb::object>(axis);
+    nb::ndarray<nb::ro> array;
+    if (!nb::try_cast(buffer, array, false)) {
+      buffer = nb::module_::import_("numpy").attr("asarray")(buffer);
+      array = nb::cast<nb::ndarray<nb::ro>>(buffer);
+    }
+    if (array.ndim() != 1) throw nb::type_error("Grid axes must be one-dimensional.");
+    const auto dtype = array.dtype();
+    const auto scalar = dtype == nb::dtype<std::int32_t>()   ? Grade_scalar::Int32
+                        : dtype == nb::dtype<std::int64_t>() ? Grade_scalar::Int64
+                        : dtype == nb::dtype<float>()        ? Grade_scalar::Float32
+                        : dtype == nb::dtype<double>()
+                            ? Grade_scalar::Float64
+                            : throw nb::type_error("Grid axes require int32, int64, float32 or float64 values.");
+    if (array.size() && array.stride(0) != 1) {
+      if (nb::hasattr(buffer, "detach")) buffer = buffer.attr("detach")();
+      buffer = nb::module_::import_("numpy").attr("ascontiguousarray")(buffer);
+      array = nb::cast<nb::ndarray<nb::ro>>(buffer);
+    }
+    result.axes.push_back({scalar, array.data(), array.size()});
+    result.buffers.push_back(std::move(buffer));
+  }
+  return result;
+}
+
+inline Complex convert_complex(const Complex& source, const Runtime_config& config) {
+  auto result = source.astype(config.scalar);
+  if (result.is_kcritical() == config.kcritical) return result;
+  const auto topology = result.topology_view();
+  return dispatch_grade_scalar(result.grade_view(), [&]<typename T>() {
+    if (config.kcritical) {
+      using Fil = multipers::tmp_interface::Multi_critical_filtration<T>;
+      return complex_from_filtration_values(topology, physical_filtration_values<Fil>(result));
+    }
+    using Fil = multipers::tmp_interface::One_critical_filtration<T>;
+    return complex_from_filtration_values(topology, physical_filtration_values<Fil>(result));
+  });
+}
+
+template <typename T, typename U>
+T checked_physical_input_value(U value) {
+  constexpr auto positive = Gudhi::multi_filtration::detail::MF_T_inf<T>;
+  constexpr auto negative = Gudhi::multi_filtration::detail::MF_T_m_inf<T>;
+  if constexpr (std::is_signed_v<U> || std::is_floating_point_v<U>) {
+    if (value == Gudhi::multi_filtration::detail::MF_T_inf<U>) return positive;
+    if (value == Gudhi::multi_filtration::detail::MF_T_m_inf<U>) return negative;
+  }
+  const T result = checked_input_value<T>(value);
+  if (result == positive || result == negative)
+    throw nb::value_error("Finite grade collides with a destination infinity sentinel.");
+  return result;
+}
+
+template <typename T>
+T checked_python_physical_value(nb::handle input) {
+  double real;
+  if (!PyIndex_Check(input.ptr()) && nb::try_cast(input, real) && std::isinf(real))
+    return real > 0 ? Gudhi::multi_filtration::detail::MF_T_inf<T> : Gudhi::multi_filtration::detail::MF_T_m_inf<T>;
+  const T result = checked_python_value<T>(input);
+  if (result == Gudhi::multi_filtration::detail::MF_T_inf<T> ||
+      result == Gudhi::multi_filtration::detail::MF_T_m_inf<T>)
+    throw nb::value_error("Finite grade collides with a destination infinity sentinel.");
+  return result;
+}
+
+// emptyRowIsDefault (internal, one-critical constructor rows, #68 contract): an empty iterable row is the default grade,
+// +inf on every parameter, and the width is inferred from the nonempty rows. Empty rows read before the width is known
+// are only counted, then materialized once that width is known.
+template <bool emptyRowIsDefault = false, typename T>
+std::pair<std::size_t, std::optional<std::size_t>> append_physical_rows(nb::handle input, std::vector<T>& values) {
+  require_cpu(input);
+  std::size_t matrix_rows = 0, matrix_width = 0;
+  if (map_original_array<2>(input, [&](const auto& view) {
+        matrix_rows = view.shape(0);
+        matrix_width = view.shape(1);
+        const auto begin = values.size();
+        if (matrix_rows && matrix_width > (values.max_size() - begin) / matrix_rows)
+          throw std::overflow_error("Grade payload exceeds vector capacity.");
+        values.resize(begin + matrix_rows * matrix_width);
+        for (std::size_t row = 0; row < matrix_rows; ++row)
+          for (std::size_t p = 0; p < matrix_width; ++p)
+            values[begin + row * matrix_width + p] = checked_physical_input_value<T>(view(row, p));
+      }))
+    return {matrix_rows, matrix_width};
+  if (!nb::isinstance<nb::iterable>(input) || nb::isinstance<nb::str>(input))
+    throw nb::type_error("Grade inputs must be arrays or numeric iterables.");
+  std::size_t rows = 0, pendingEmptyRows = 0;
+  std::optional<std::size_t> width;
+  [[maybe_unused]] const auto start = values.size();
+  for (auto row : nb::borrow<nb::iterable>(input)) {
+    require_cpu(row);
+    const auto begin = values.size();
+    if (!map_original_array<1>(row, [&](const auto& view) {
+          if (view.shape(0) > values.max_size() - values.size())
+            throw std::overflow_error("Grade payload exceeds vector capacity.");
+          for (std::size_t p = 0; p < view.shape(0); ++p) values.push_back(checked_physical_input_value<T>(view(p)));
+        })) {
+      if (!nb::isinstance<nb::iterable>(row) || nb::isinstance<nb::str>(row))
+        throw nb::type_error("Grade rows must be arrays or numeric iterables.");
+      for (auto value : nb::borrow<nb::iterable>(row)) values.push_back(checked_python_physical_value<T>(value));
+    }
+    const auto count = values.size() - begin;
+    if constexpr (emptyRowIsDefault) {
+      constexpr auto inf = Gudhi::multi_filtration::detail::MF_T_inf<T>;
+      if (count == 0) {
+        ++rows;
+        if (width)
+          values.insert(values.end(), *width, inf);
+        else
+          ++pendingEmptyRows;
+        continue;
+      }
+      if (!width && pendingEmptyRows) {
+        if (pendingEmptyRows > (values.max_size() - values.size()) / count)
+          throw std::overflow_error("Grade payload exceeds vector capacity.");
+        values.insert(values.begin() + start, pendingEmptyRows * count, inf);
+      }
+    }
+    if (width && *width != count) throw std::invalid_argument("Grade row widths must agree.");
+    width = count;
+    ++rows;
+  }
+  return {rows, width};
+}
+
+template <typename T, bool emptyRowIsDefault = false>
+Packed_grades physical_rows_from_python(nb::handle input, bool kcritical = false) {
+  Packed_grades grades;
+  grades.scalar = detail::grade_scalar<T>();
+  grades.storage = kcritical ? Lifetime_storage::MultiCritical : Lifetime_storage::OneCritical;
+  grades.is_kcritical = kcritical;
+  std::vector<T> values;
+  const auto [rows, width] = append_physical_rows<emptyRowIsDefault>(input, values);
+  grades.cell_count = rows;
+  grades.num_parameters = rows ? width.value_or(0) : 0;
+  grades.physical_values = std::move(values);
+  if (kcritical) {
+    grades.cell_corner_offsets.resize(rows + 1);
+    std::iota(grades.cell_corner_offsets.begin(), grades.cell_corner_offsets.end(), 0);
+  }
+  return grades;
+}
+
+inline Complex complex_from_rows(nb::handle maps,
+                                 nb::handle dimensions,
+                                 nb::handle filtrations,
+                                 const Runtime_config& config) {
+  require_cpu(maps);
+  require_cpu(dimensions);
+  require_cpu(filtrations);
+  const auto boundaries = matrix_from_python<Cell_id>(maps);
+  const auto dims = vector_from_python<Chain_dimension>(dimensions);
+  return dispatch_grade_scalar(config.scalar, [&]<typename T>() {
+    if (boundaries.size() != dims.size())
+      throw std::invalid_argument("Boundary, dimension and lifetime counts must agree.");
+    Packed_topology topology;
+    topology.dimensions = dims;
+    topology.boundary_offsets.reserve(boundaries.size() + 1);
+    std::size_t incidence_count = 0;
+    for (const auto& boundary : boundaries) {
+      if (boundary.size() > topology.boundary_indices.max_size() - incidence_count)
+        throw std::overflow_error("Packed boundary payload exceeds vector capacity.");
+      incidence_count += boundary.size();
+    }
+    topology.boundary_indices.reserve(incidence_count);
+    for (const auto& boundary : boundaries) {
+      topology.boundary_offsets.push_back(topology.boundary_indices.size());
+      topology.boundary_indices.insert(topology.boundary_indices.end(), boundary.begin(), boundary.end());
+    }
+    topology.boundary_offsets.push_back(topology.boundary_indices.size());
+    Packed_grades grades;
+    if (!config.kcritical) {
+      grades = physical_rows_from_python<T, true>(filtrations);
+    } else {
+      grades.scalar = detail::grade_scalar<T>();
+      grades.storage = Lifetime_storage::MultiCritical;
+      grades.is_kcritical = true;
+      grades.cell_corner_offsets.push_back(0);
+      std::vector<T> values;
+      std::optional<std::size_t> width;
+      std::size_t corners = 0;
+      for (auto cell : nb::borrow<nb::iterable>(filtrations)) {
+        nb::ndarray<nb::ro> array;
+        if (nb::try_cast(cell, array, false) && array.ndim() != 2)
+          throw std::invalid_argument("Multicritical grades must be two-dimensional.");
+        const auto [rows, current_width] = append_physical_rows(cell, values);
+        if (current_width) {
+          if (width && *width != *current_width)
+            throw std::invalid_argument("Filtration values must have a common parameter count.");
+          width = current_width;
+        }
+        if (rows > std::numeric_limits<std::size_t>::max() - corners)
+          throw std::overflow_error("Corner count overflows size_t.");
+        corners += rows;
+        grades.cell_corner_offsets.push_back(corners);
+        ++grades.cell_count;
+      }
+      grades.num_parameters = grades.cell_count ? width.value_or(0) : 0;
+      grades.physical_values = std::move(values);
+    }
+    if (grades.cell_count != dims.size())
+      throw std::invalid_argument("Boundary, dimension and lifetime counts must agree.");
+    return Complex::from_owned(std::move(topology), std::move(grades));
+  });
+}
+
+inline Complex complex_from_packed(nb::handle offsets,
+                                   nb::handle ids,
+                                   nb::handle dimensions,
+                                   nb::handle filtrations,
+                                   const Runtime_config& config) {
+  const auto indptr = strict_packed_vector<std::int64_t>(offsets);
+  const auto faces = strict_packed_vector<std::int32_t>(ids);
+  auto dims = strict_packed_vector<Chain_dimension>(dimensions);
+  if (indptr.empty()) {
+    if (!faces.empty() || !dims.empty() || nb::len(filtrations))
+      throw std::invalid_argument("boundary_indptr cannot be empty for nonempty packed input.");
+  } else {
+    if (indptr.size() != dims.size() + 1 || indptr.front() != 0)
+      throw std::invalid_argument("boundary_indptr must have one zero-based delimiter per cell plus one.");
+    for (std::size_t i = 0; i < indptr.size(); ++i)
+      if (indptr[i] < 0 || static_cast<std::uint64_t>(indptr[i]) > faces.size() || (i && indptr[i] < indptr[i - 1]))
+        throw std::invalid_argument("boundary_indptr must be nonnegative, nondecreasing and in range.");
+    if (static_cast<std::uint64_t>(indptr.back()) != faces.size())
+      throw std::invalid_argument("boundary_indptr must span all of boundary_flat.");
+  }
+  Packed_topology topology;
+  topology.boundary_offsets.assign(indptr.begin(), indptr.end());
+  if (indptr.empty()) topology.boundary_offsets.push_back(0);
+  for (std::size_t i = 0; i < dims.size(); ++i) {
+    if (dims[i] < 0) throw std::invalid_argument("Packed dimensions must be nonnegative.");
+    if (!dims[i] && indptr[i] != indptr[i + 1]) throw std::invalid_argument("Vertices must have empty boundaries.");
+    for (auto j = indptr[i]; j < indptr[i + 1]; ++j) {
+      const auto face = faces[j];
+      if (face < 0 || static_cast<std::size_t>(face) >= i || static_cast<std::int64_t>(dims[face]) + 1 != dims[i])
+        throw std::invalid_argument("Packed boundaries must reference earlier generators of one lower dimension.");
+    }
+  }
+  topology.boundary_indices.assign(faces.begin(), faces.end());
+  return dispatch_grade_scalar(config.scalar, [&]<typename T>() {
+    auto grades = physical_rows_from_python<T>(filtrations, config.kcritical);
+    if (grades.cell_count != dims.size()) throw std::invalid_argument("Invalid packed input, shapes do not coincide.");
+    topology.dimensions = std::move(dims);
+    return Complex::from_owned(std::move(topology), std::move(grades));
+  });
+}
+
+template <typename... Descriptors>
+Complex complex_from_tree(nb::handle input,
+                          const Runtime_config& config,
+                          multipers::nanobind_helpers::type_list<Descriptors...>) {
+  std::optional<Complex> result;
+  (
+      [&] {
+        using Wrapper = multipers::nanobind_helpers::simplextree_wrapper_t<Descriptors>;
+        if (result || !nb::isinstance<Wrapper>(input)) return;
+        auto& wrapper = nb::cast<Wrapper&>(input);
+        nb::gil_scoped_release release;
+        result.emplace(build_complex_from_simplex_tree<typename Descriptors::filtration_type>(wrapper));
+      }(),
+      ...);
+  if (!result) throw nb::type_error("Unsupported argument type for Slicer constructor.");
+  return convert_complex(*result, config);
+}
+
+inline Runtime_config config_from_kwargs(const nb::dict& kwargs, const Runtime_config& defaults = {}) {
+  auto get = [&](const char* key, nb::object fallback) -> nb::object {
+    return kwargs.contains(key) ? nb::borrow<nb::object>(kwargs[key]) : fallback;
+  };
+  auto result =
+      parse_config(nb::cast<bool>(get("is_vineyard", nb::bool_(defaults.options.vineyard))),
+                   nb::cast<bool>(get("is_k_critical", nb::bool_(defaults.kcritical))),
+                   get("dtype", nb::str(scalar_name(defaults.scalar))),
+                   nb::cast<std::string>(get("col", nb::str(column_name(defaults.options.column)))),
+                   nb::cast<std::string>(get("pers_backend", nb::str(backend_name(defaults.options).c_str()))),
+                   nb::cast<std::string>(get("filtration_container", nb::str(defaults.container.c_str()))));
+  if (!kwargs.contains("pers_backend")) result.options.matrix = defaults.options.matrix;
+  return result;
+}
+
+inline void mark_presentation(Slicer& slicer, int degree, bool minimal, bool resolution = false) {
+  auto object = nb::find(&slicer);
+  if (!minimal || degree >= 0) object.attr("_pres_degree") = degree;
+  object.attr("_is_minpres") = degree >= 0 && minimal;
+  object.attr("_is_minres") = degree >= 0 && minimal && resolution;
+}
+
+template <typename T>
+inline nb::tuple barcode_to_python(const Slicer::Multi_dimensional_flat_barcode<T>& barcode) {
+  return multipers::nanobind_utils::tuple_from_size(barcode.size(), [&](std::size_t degree) -> nb::object {
+    std::vector<T> values;
+    values.reserve(barcode[degree].size() * 2);
+    for (const auto& bar : barcode[degree]) {
+      values.push_back(bar[0]);
+      values.push_back(bar[1]);
+    }
+    return nb::cast(multipers::nanobind_utils::owned_array<T>(std::move(values), {barcode[degree].size(), 2}));
+  });
+}
+
+inline nb::tuple constructor_arguments(nb::args args, nb::kwargs kwargs) {
+  nb::dict remaining;
+  for (auto item : kwargs) {
+    const auto name = nb::cast<std::string>(item.first);
+    if (name != "is_vineyard" && name != "is_k_critical" && name != "dtype" && name != "col" &&
+        name != "pers_backend" && name != "filtration_container")
+      remaining[item.first] = item.second;
+  }
+  std::vector<nb::object> values;
+  auto arguments = [&](std::initializer_list<const char*> names, std::size_t required) {
+    if (args.size() > names.size()) throw nb::type_error("Too many Slicer constructor arguments.");
+    std::size_t index = 0;
+    for (const auto* name : names) {
+      if (index < args.size()) {
+        if (remaining.contains(name)) throw nb::type_error("Duplicate Slicer constructor argument.");
+        values.push_back(nb::borrow<nb::object>(args[index]));
+      } else if (remaining.contains(name)) {
+        values.push_back(nb::borrow<nb::object>(remaining[name]));
+        remaining.attr("pop")(name);
+      } else if (index < required) {
+        throw nb::type_error("Missing required Slicer constructor argument.");
+      } else {
+        values.push_back(nb::bool_(false));
+      }
+      ++index;
+    }
+  };
+  if (remaining.contains("path") || (args.size() && nb::isinstance<nb::str>(args[0]))) {
+    arguments({"path", "shift_dimension", "is_rivet_compatible", "is_reversed"}, 2);
+  } else if (remaining.contains("boundary_indptr") || remaining.contains("boundary_flat") ||
+             remaining.contains("grades_flat")) {
+    arguments({"boundary_indptr", "boundary_flat", "generator_dimensions", "grades_flat"}, 4);
+  } else if (remaining.contains("generator_maps") || remaining.contains("generator_dimensions") ||
+             remaining.contains("filtration_values")) {
+    arguments({"generator_maps", "generator_dimensions", "filtration_values"}, 3);
+  } else {
+    for (auto value : args) values.push_back(nb::borrow<nb::object>(value));
+  }
+  if (!remaining.empty()) throw nb::type_error("Unexpected Slicer constructor keyword argument.");
+  return multipers::nanobind_utils::tuple_from_size(values.size(), [&](std::size_t i) { return values[i]; });
+}
+
+inline nb::object construct_complex(nb::tuple args, std::optional<Complex>& complex, const Runtime_config& config) {
+  nb::object source = nb::none();
+  if (!args.size() || (args.size() == 1 && args[0].is_none())) {
+    Packed_topology topology;
+    topology.boundary_offsets = {0};
+    Packed_grades grades;
+    grades.scalar = config.scalar;
+    grades.is_kcritical = config.kcritical;
+    grades.storage = config.kcritical ? Lifetime_storage::MultiCritical : Lifetime_storage::OneCritical;
+    dispatch_grade_scalar(config.scalar, [&]<typename T>() { grades.physical_values = std::vector<T>{}; });
+    if (config.kcritical) grades.cell_corner_offsets = {0};
+    complex = Complex::from_owned(std::move(topology), std::move(grades));
+  } else if (nb::isinstance<nb::str>(args[0])) {
+    const auto path = nb::cast<std::string>(args[0]);
+    const int shift = args.size() > 1 ? nb::cast<int>(args[1]) : 0;
+    const bool rivet = args.size() > 2 ? nb::cast<bool>(args[2]) : false;
+    const bool reverse = args.size() > 3 ? nb::cast<bool>(args[3]) : false;
+    nb::gil_scoped_release release;
+    complex =
+        build_complex_from_scc_file(path,
+                                    config.scalar,
+                                    config.kcritical ? Lifetime_storage::MultiCritical : Lifetime_storage::OneCritical,
+                                    rivet,
+                                    reverse,
+                                    shift);
+  } else if (args.size() == 1 && nb::isinstance<Slicer>(args[0])) {
+    source = nb::borrow<nb::object>(args[0]);
+    complex = convert_complex(nb::cast<const Slicer&>(source).get_filtered_complex(), config);
+  } else if (args.size() == 1) {
+    source = nb::borrow<nb::object>(args[0]);
+    complex = complex_from_tree(source, config, multipers::nanobind_helpers::SimplexTreeDescriptorList{});
+  } else if (args.size() == 2) {
+    const auto shape = vector_from_python<unsigned int>(args[1]);
+    complex = dispatch_grade_scalar(config.scalar, [&]<typename T>() {
+      using Fil = multipers::tmp_interface::One_critical_filtration<T>;
+      std::vector<T> flat;
+      const auto [count, width] = append_physical_rows(args[0], flat);
+      std::vector<Fil> values;
+      values.reserve(count);
+      for (std::size_t row = 0; row < count; ++row)
+        values.emplace_back(flat.begin() + row * *width, flat.begin() + (row + 1) * *width, *width);
+      return build_complex_from_bitmap(values, shape);
+    });
+    complex = convert_complex(*complex, config);
+  } else if (args.size() == 3)
+    complex = complex_from_rows(args[0], args[1], args[2], config);
+  else if (args.size() == 4)
+    complex = complex_from_packed(args[0], args[1], args[2], args[3], config);
+  else
+    throw nb::type_error("Unsupported Slicer constructor arguments.");
+  return source;
+}
+
+inline void bind_slicer(nb::module_& module) {
+  static constexpr PyType_Slot slots[] = {{82, nullptr}, {0, nullptr}};
+  auto cls = nb::class_<Slicer>(module, "Slicer", nb::dynamic_attr(), nb::type_slots(slots));
+  cls.def("__init__",
+          [](Slicer* self, nb::args args, nb::kwargs kwargs) {
+            const auto defaults = args.size() == 1 && nb::isinstance<Slicer>(args[0])
+                                      ? instance_config(nb::cast<const Slicer&>(args[0]))
+                                      : Runtime_config{};
+            const auto config = config_from_kwargs(kwargs, defaults);
+            std::optional<Complex> complex;
+            const auto source = construct_complex(constructor_arguments(args, kwargs), complex, config);
+            new (self) Slicer(std::move(*complex), config.options, config.factory());
+            auto object = nb::find(self);
+            // Native property setters need a constructed instance, including on exception cleanup.
+            nb::inst_mark_ready(object);
+            if (!source.is_none() && nb::isinstance<Slicer>(source))
+              self->set_slice(nb::cast<const Slicer&>(source).get_slice());
+            initialize_metadata(object, config);
+            if (!source.is_none()) copy_metadata(source, object);
+            object.attr("_filtration_container") = config.container;
+          })
+      .def("__len__", &Slicer::get_number_of_cycle_generators)
+      .def("__eq__",
+           [](const Slicer& a, nb::handle b) -> nb::object {
+             if (!nb::isinstance<Slicer>(b)) return nb::borrow<nb::object>(Py_NotImplemented);
+             return nb::bool_(a == nb::cast<const Slicer&>(b));
+           })
+      .def_prop_ro("num_generators", &Slicer::get_number_of_cycle_generators)
+      .def_prop_ro("num_parameters", &Slicer::get_number_of_parameters)
+      .def_prop_ro("dimension",
+                   [](const Slicer& self) -> nb::object {
+                     if (!self.get_number_of_cycle_generators())
+                       return nb::float_(-std::numeric_limits<double>::infinity());
+                     return nb::int_(self.get_max_dimension());
+                   })
+      .def_prop_ro("dtype",
+                   [](const Slicer& self) {
+                     return multipers::nanobind_utils::numpy_dtype_type(scalar_name(self.grade_view().scalar));
+                   })
+      .def_prop_ro("col_type", [](const Slicer& self) { return column_name(self.backend_options().column); })
+      .def_prop_ro("pers_backend", [](const Slicer& self) { return backend_name(self.backend_options()); })
+      .def_prop_ro("is_vine", [](const Slicer& self) { return self.backend_options().vineyard; })
+      .def_prop_ro("is_kcritical", [](const Slicer& self) { return self.get_filtered_complex().is_kcritical(); })
+      .def_prop_ro("_grade_encoding",
+                   [](const Slicer& self) {
+                     return self.grade_view().encoding == Grade_encoding::Indexed ? "indexed" : "physical";
+                   })
+      .def_prop_ro("filtration_container", [](const Slicer& self) { return instance_config(self).container; })
+      .def_prop_ro("ftype", [](const Slicer& self) { return instance_config(self).container; })
+      .def_prop_rw(
+          "filtration_grid",
+          [](const Slicer& self) -> nb::object {
+            auto object = nb::find(&self);
+            return nb::hasattr(object, "_filtration_grid") ? nb::borrow<nb::object>(object.attr("_filtration_grid"))
+                                                           : nb::none();
+          },
+          [](Slicer& self, nb::object grid) {
+            if (!grid.is_none()) {
+              nb::ndarray<nb::ro> array;
+              if (nb::try_cast(grid, array, false) && array.ndim() != 2) throw nb::type_error("Expected a 2D grid.");
+              if (!nb::isinstance<nb::iterable>(grid))
+                throw nb::type_error("Expected a grid as an iterable of iterables.");
+              bool nonempty = false;
+              for (auto row : nb::borrow<nb::iterable>(grid)) {
+                nb::object previous;
+                if (!nb::isinstance<nb::iterable>(row)) throw nb::type_error("Expected iterable grid rows.");
+                for (auto element : nb::borrow<nb::iterable>(row)) {
+                  auto value = nb::hasattr(element, "item") ? element.attr("item")() : nb::borrow<nb::object>(element);
+                  if (!nb::isinstance<nb::int_>(value) && !nb::isinstance<nb::float_>(value))
+                    throw nb::type_error("Expected arithmetic elements in the grid.");
+                  if (previous.is_valid()) {
+                    const int less = PyObject_RichCompareBool(value.ptr(), previous.ptr(), Py_LT);
+                    if (less < 0) throw nb::python_error();
+                    if (less) throw nb::type_error("Expected rows of the grid to be ordered by increasing value.");
+                  }
+                  previous = std::move(value);
+                  nonempty = true;
+                }
+              }
+              if (!nonempty && nb::len(grid) == 0) grid = nb::none();
+            }
+            nb::find(&self).attr("_filtration_grid") = grid;
+          },
+          nb::for_setter(nb::arg("grid").none()))
+      .def_prop_rw(
+          "_generator_basis",
+          [](const Slicer& self) -> nb::object {
+            auto object = nb::find(&self);
+            return nb::hasattr(object, "_basis_data") ? nb::borrow<nb::object>(object.attr("_basis_data")) : nb::none();
+          },
+          [](Slicer& self, nb::object value) {
+            if (!value.is_none() && nb::isinstance<nb::dict>(value)) {
+              auto dictionary = nb::cast<nb::dict>(value);
+              for (auto item : dictionary) require_cpu(item.second);
+              value = dictionary.empty() ? nb::none() : nb::cast(detail::Generator_basis_data(dictionary));
+            } else if (!value.is_none()) {
+              (void)nb::cast<const detail::Generator_basis_data&>(value);
+            }
+            nb::find(&self).attr("_basis_data") = value;
+          },
+          nb::for_setter(nb::arg("value").none()))
+      .def_prop_ro("_inf_value",
+                   [](const Slicer& self) {
+                     return dispatch_grade_scalar(self.grade_view().scalar, [&]<typename T>() -> nb::object {
+                       if constexpr (std::is_floating_point_v<T>)
+                         return nb::float_(std::numeric_limits<T>::infinity());
+                       else
+                         return nb::int_(std::numeric_limits<T>::max());
+                     });
+                   })
+      .def_prop_ro("_minus_inf_value",
+                   [](const Slicer& self) {
+                     return dispatch_grade_scalar(self.grade_view().scalar, [&]<typename T>() -> nb::object {
+                       if constexpr (std::is_floating_point_v<T>)
+                         return nb::float_(-std::numeric_limits<T>::infinity());
+                       else
+                         return nb::int_(std::numeric_limits<T>::lowest());
+                     });
+                   })
+      .def_prop_rw(
+          "minpres_degree",
+          [](const Slicer& self) {
+            auto object = nb::find(&self);
+            return nb::cast<bool>(object.attr("_is_minpres")) ? nb::cast<int>(object.attr("_pres_degree")) : -1;
+          },
+          [](Slicer& self, int degree) {
+            mark_presentation(self, degree, true, nb::cast<bool>(nb::find(&self).attr("_is_minres")));
+          })
+      .def_prop_ro("pres_degree",
+                   [](const Slicer& self) { return nb::cast<int>(nb::find(&self).attr("_pres_degree")); })
+      .def_prop_ro("is_pres",
+                   [](const Slicer& self) { return nb::cast<int>(nb::find(&self).attr("_pres_degree")) >= 0; })
+      .def_prop_ro("is_minpres", [](const Slicer& self) { return nb::cast<bool>(nb::find(&self).attr("_is_minpres")); })
+      .def_prop_rw(
+          "is_minres",
+          [](const Slicer& self) { return nb::cast<bool>(nb::find(&self).attr("_is_minres")); },
+          [](Slicer& self, bool value) {
+            auto object = nb::find(&self);
+            if (value && !nb::cast<bool>(object.attr("_is_minpres")))
+              throw std::invalid_argument("Cannot mark is_minres without minpres_degree.");
+            object.attr("_is_minres") = value;
+          })
+      .def(
+          "_mark_minpres",
+          [](Slicer& self, int degree, bool resolution) { mark_presentation(self, degree, true, resolution); },
+          "degree"_a,
+          "is_minres"_a = false)
+      .def(
+          "_mark_pres", [](Slicer& self, int degree) { mark_presentation(self, degree, false); }, "degree"_a)
+      .def("get_dimensions",
+           [](const Slicer& self) {
+             const auto dimensions = self.get_dimensions();
+             return readonly_array(dimensions.data(), {dimensions.size()}, self.get_filtered_complex());
+           })
+      .def(
+          "get_boundaries",
+          [](const Slicer& self, bool packed) -> nb::object {
+            const auto& complex = self.get_filtered_complex();
+            auto topology = self.topology_view();
+            if (packed)
+              return nb::make_tuple(
+                  readonly_array(topology.boundary_offsets.data(), {topology.boundary_offsets.size()}, complex),
+                  readonly_array(topology.boundary_cell_ids.data(), {topology.boundary_cell_ids.size()}, complex));
+            return multipers::nanobind_utils::tuple_from_size(topology.size(), [&](std::size_t i) {
+              auto row = topology.boundary(i);
+              return readonly_array(row.data(), {row.size()}, complex);
+            });
+          },
+          "packed"_a = false)
+      .def(
+          "get_filtration",
+          [](const Slicer& self, std::int64_t idx, bool view, bool) { return cell_filtration(self, idx, view); },
+          "idx"_a,
+          "copy_only_when_necessary"_a = true,
+          "raw"_a = false)
+      .def(
+          "_get_filtrations_impl",
+          [](const Slicer& self, bool packed, bool view, bool) { return all_filtrations(self, packed, view); },
+          "packed"_a = false,
+          "view"_a = false,
+          "raw"_a = false)
+      .def("get_filtrations_values",
+           [](const Slicer& self) -> nb::object { return all_filtrations(self, true, false)[1]; })
+      .def("copy", [](const Slicer& self) { return publish(Slicer(self), &self); })
+      .def(
+          "prune_above_dimension",
+          [](Slicer& self, int degree) -> Slicer& {
+            require_no_basis(self, "prune_above_dimension");
+            self.prune_above_dimension(degree);
+            return self;
+          },
+          nb::rv_policy::reference_internal)
+      .def(
+          "coarsen_on_grid_inplace",
+          [](Slicer& self, nb::handle grid, bool coordinate) -> Slicer& {
+            auto values = numeric_grid_from_python(grid);
+            self.coarsen_on_grid(values.axes, coordinate);
+            return self;
+          },
+          "grid"_a,
+          "coordinates"_a,
+          nb::rv_policy::reference_internal)
+      .def(
+          "coarsen_on_grid_copy",
+          [](const Slicer& self, nb::handle grid) {
+            auto values = numeric_grid_from_python(grid);
+            Slicer result(self);
+            result.coarsen_on_grid(values.axes, true);
+            return publish(std::move(result), &self);
+          },
+          "grid"_a)
+      .def(
+          "to_colexical",
+          [](const Slicer& self, bool permutation) -> nb::object {
+            require_no_basis(self, "to_colexical");
+            auto result = build_permuted_slicer(self);
+            auto object = publish(std::move(result.first), &self);
+            if (permutation) {
+              const auto count = result.second.size();
+              return nb::make_tuple(object,
+                                    multipers::nanobind_utils::owned_array<Cell_id>(std::move(result.second), {count}));
+            }
+            return object;
+          },
+          "return_permutation"_a = false)
+      .def("permute_generators",
+           [](const Slicer& self, const std::vector<Cell_id>& order) {
+             require_no_basis(self, "permute_generators");
+             return publish(build_permuted_slicer(self, order), &self);
+           })
+      .def(
+          "_push_to_line_raw",
+          [](Slicer& self, nb::handle base, nb::object direction) -> Slicer& {
+            const auto points = vector_from_python<double>(base);
+            const auto vectors = direction.is_none() ? std::vector<double>{} : vector_from_python<double>(direction);
+            self.push_to(points, vectors);
+            return self;
+          },
+          "basepoint"_a,
+          "direction"_a = nb::none(),
+          nb::rv_policy::reference_internal)
+      .def(
+          "_set_slice_raw",
+          [](Slicer& self, nb::handle values) -> Slicer& {
+            self.set_slice(scalar_slice_from_python(values));
+            return self;
+          },
+          "values"_a,
+          nb::rv_policy::reference_internal)
+      .def(
+          "initialize_persistence_computation",
+          [](Slicer& self, bool ignore, nb::object values) -> Slicer& {
+            if (!values.is_none()) self.set_slice(scalar_slice_from_python(values));
+            self.initialize_persistence_computation(ignore);
+            return self;
+          },
+          "ignore_infinite_filtration_values"_a = true,
+          nb::kw_only(),
+          "one_filtration"_a = nb::none(),
+          nb::rv_policy::reference_internal)
+      .def(
+          "update_persistence_computation",
+          [](Slicer& self, bool ignore, nb::object values) -> Slicer& {
+            if (!values.is_none()) self.set_slice(scalar_slice_from_python(values));
+            self.update_persistence_computation(ignore);
+            return self;
+          },
+          "ignore_infinite_filtration_values"_a = false,
+          nb::kw_only(),
+          "one_filtration"_a = nb::none(),
+          nb::rv_policy::reference_internal)
+      .def("get_barcode",
+           [](Slicer& self) {
+             return dispatch_grade_scalar(self.grade_view(), [&]<typename T>() {
+               return barcode_to_python<T>(self.get_flat_barcode<true, T>());
+             });
+           })
+      .def("get_barcode_idx",
+           [](Slicer& self) {
+             const auto barcode = self.get_flat_barcode<true, std::int64_t, true>();
+             return multipers::nanobind_utils::tuple_from_size(barcode.size(), [&](std::size_t degree) -> nb::object {
+               std::vector<std::int64_t> flat;
+               for (const auto& bar : barcode[degree]) {
+                 flat.push_back(bar[0]);
+                 flat.push_back(bar[1]);
+               }
+               return nb::cast(
+                   multipers::nanobind_utils::owned_array<std::int64_t>(std::move(flat), {barcode[degree].size(), 2}));
+             });
+           })
+      .def(
+          "_compute_persistence_on_slices",
+          [](Slicer& self, nb::handle slices, bool ignore) {
+            require_cpu(slices);
+            std::vector<std::vector<double>> values;
+            for (auto row : nb::borrow<nb::iterable>(slices)) values.push_back(scalar_slice_from_python(row));
+            for (const auto& row : values)
+              if (row.size() != self.get_number_of_cycle_generators())
+                throw std::invalid_argument("Each scalar filtration must have one value per generator.");
+            return dispatch_grade_scalar(self.grade_view(), [&]<typename T>() {
+              auto barcodes = persistence_on_slices<T>(self, values, ignore);
+              return multipers::nanobind_utils::tuple_from_size(
+                  barcodes.size(), [&](std::size_t i) -> nb::object { return barcode_to_python<T>(barcodes[i]); });
+            });
+          },
+          "values"_a,
+          "ignore_infinite_filtration_values"_a = true)
+      .def(
+          "_make_filtration_non_decreasing_raw",
+          [](Slicer& self) -> Slicer& {
+            self.make_filtration_non_decreasing();
+            return self;
+          },
+          nb::rv_policy::reference_internal)
+      .def(
+          "_simplify_filtration_raw",
+          [](Slicer& self) -> Slicer& {
+            const auto& complex = self.get_filtered_complex();
+            const auto topology = complex.topology_view();
+            auto replacement = dispatch_grade_scalar(complex.grade_view(), [&]<typename T>() {
+              using Fil = multipers::tmp_interface::Multi_critical_filtration<T>;
+              auto values = physical_filtration_values<Fil>(complex);
+              for (auto& value : values) value.simplify();
+              auto out = complex_from_filtration_values(topology, values);
+              return convert_complex(out, instance_config(self));
+            });
+            self.replace_complex(std::move(replacement));
+            return self;
+          },
+          nb::rv_policy::reference_internal)
+      .def(
+          "_normalize_filtrations_raw",
+          [](Slicer& self, nb::object box) -> Slicer& {
+            if (box.is_none())
+              self.normalize_filtration_values();
+            else {
+              auto rows = matrix_from_python<double>(box);
+              if (rows.size() != 2) throw nb::value_error("Normalization box must have two rows.");
+              self.normalize_filtration_values(Box<double>(rows[0], rows[1]));
+            }
+            return self;
+          },
+          "box"_a = nb::none(),
+          nb::rv_policy::reference_internal)
+      .def(
+          "_clean_filtration_grid_raw",
+          [](Slicer& self) -> Slicer& {
+            auto object = nb::find(&self);
+            auto grid = nb::borrow<nb::object>(object.attr("filtration_grid"));
+            if (grid.is_none()) throw std::runtime_error("No grid to clean.");
+            auto used = detail::Compacted_squeezed_filtration_grid::collect_used_squeezed_coordinates(self);
+            detail::Compacted_squeezed_filtration_grid compact(grid, used);
+            std::vector<Numeric_axis_view> coordinates;
+            coordinates.reserve(compact.coordinates.size());
+            for (const auto& axis : compact.coordinates)
+              coordinates.push_back({Grade_scalar::Int64, axis.data(), axis.size()});
+            self.coarsen_on_grid(coordinates, true);
+            object.attr("filtration_grid") = compact.filtrationGrid;
+            return self;
+          },
+          nb::rv_policy::reference_internal)
+      .def(
+          "compute_kernel_projective_cover",
+          [](const Slicer& self, std::optional<int> degree) {
+            require_no_basis(self, "compute_kernel_projective_cover");
+            return publish(build_slicer_from_projective_cover_kernel(self, degree.value_or(self.get_max_dimension())),
+                           &self);
+          },
+          "dim"_a = nb::none())
+      .def("_info_string",
+           [](const Slicer& self) {
+             std::ostringstream stream;
+             stream << self;
+             return stream.str();
+           })
+      .def(
+          "_to_scc_raw",
+          [](const Slicer& self,
+             const std::string& path,
+             int degree,
+             bool rivet,
+             bool ignore,
+             bool strip,
+             bool reverse) { write_slicer_to_scc_file(path, self, degree, rivet, ignore, strip, reverse); },
+          "path"_a,
+          "degree"_a = -1,
+          "rivet_compatible"_a = false,
+          "ignore_last_generators"_a = false,
+          "strip_comments"_a = false,
+          "reverse"_a = false)
+      .def("__getstate__",
+           [](const Slicer& self) {
+             nb::dict metadata;
+             auto object = nb::find(&self);
+             for (const char* name : {"filtration_grid",
+                                      "_filtration_container",
+                                      "_pres_degree",
+                                      "_is_minpres",
+                                      "_is_minres",
+                                      "_generator_basis"})
+               metadata[name] = object.attr(name);
+             const auto bytes = get_serialization_size_of(self);
+             auto buffer = std::make_unique<char[]>(bytes);
+             if (serialize_value_to_char_buffer(self, buffer.get()) != buffer.get() + bytes)
+               throw std::runtime_error("Invalid slicer serialization.");
+             auto config = config_dict(instance_config(self));
+             config["_matrix_form"] = static_cast<int>(self.backend_options().matrix);
+             return nb::make_tuple(1, config, metadata, wrap_native_state_bytes(std::move(buffer), bytes));
+           })
+      .def("__setstate__", [](Slicer* self, nb::tuple state) {
+        if (state.size() != 4 || nb::cast<int>(state[0]) != 1)
+          throw std::runtime_error("Invalid serialized slicer state.");
+        auto stored_config = nb::cast<nb::dict>(state[1]);
+        auto config = config_from_kwargs(stored_config);
+        if (!stored_config.contains("_matrix_form")) throw std::runtime_error("Invalid serialized slicer options.");
+        const auto form = nb::cast<int>(stored_config["_matrix_form"]);
+        if (form < static_cast<int>(Matrix_form::R) || form > static_cast<int>(Matrix_form::Chain) ||
+            (form == static_cast<int>(Matrix_form::Chain)) != (backend_name(config.options) == "Clement"))
+          throw std::runtime_error("Invalid serialized slicer matrix form.");
+        config.options.matrix = static_cast<Matrix_form>(form);
+        nb::ndarray<const char, nb::ndim<1>, nb::numpy, nb::c_contig, nb::device::cpu> bytes;
+        if (!nb::try_cast(state[3], bytes, false)) throw std::runtime_error("Invalid serialized slicer state.");
+        Slicer parsed({}, config.options, config.factory());
+        const auto* end = deserialize_value_from_char_buffer(parsed, std::span<const char>(bytes.data(), bytes.size()));
+        if (end != bytes.data() + bytes.size()) throw std::runtime_error("Invalid serialized slicer state.");
+        const auto grades = parsed.grade_view();
+        if (grades.scalar != config.scalar || parsed.get_filtered_complex().is_kcritical() != config.kcritical ||
+            (grades.storage != Lifetime_storage::OneCritical && grades.storage != Lifetime_storage::MultiCritical))
+          throw std::runtime_error("Serialized slicer configuration disagrees with its chain.");
+        auto metadata = nb::cast<nb::dict>(state[2]);
+        for (auto item : metadata) {
+          const auto name = nb::cast<std::string>(item.first);
+          if (name != "filtration_grid" && name != "_filtration_container" && name != "_pres_degree" &&
+              name != "_is_minpres" && name != "_is_minres" && name != "_generator_basis")
+            throw std::runtime_error("Invalid serialized slicer metadata.");
+          if (name == "_filtration_container" && nb::cast<std::string>(item.second) != config.container)
+            throw std::runtime_error("Serialized slicer container metadata disagrees with its configuration.");
+        }
+        new (self) Slicer(std::move(parsed));
+        auto object = nb::find(self);
+        nb::inst_mark_ready(object);
+        initialize_metadata(object, config);
+        for (auto item : metadata) object.attr(nb::cast<std::string>(item.first).c_str()) = item.second;
+      });
+  multipers::slicer_bindings::bind_query_extras(cls);
+}
+}  // namespace mpnb
+
+// Free invariant methods (#69): GUDHI's generic Euler/Hilbert/rank algorithms on the runtime Slicer. The slicer is
+// only read; every sweep runs on private workers. Returned atoms are int32 coordinates and weights; the row count
+// comes from the weights, so empty measures keep their width: (0, 1 + p) Hilbert, (0, 1 + 2p) rank.
+namespace multipers::slicer_bindings {
+
+template <typename I>
+inline const Gudhi::multi_persistence::Slicer& invariant_slicer(nb::handle slicer,
+                                                                const std::vector<I>& grid_shape,
+                                                                bool zero_pad,
+                                                                const char* what) {
+  if (!nb::isinstance<Gudhi::multi_persistence::Slicer>(slicer)) throw std::runtime_error("Unsupported slicer type.");
+  const auto& native = nb::cast<const Gudhi::multi_persistence::Slicer&>(slicer);
+  if (grid_shape.size() != native.get_number_of_parameters()) [[unlikely]]
+    throw std::runtime_error(std::string("Internal error: invalid ") + what + " grid shape.");
+  for (const auto extent : grid_shape)
+    if (extent < I{zero_pad ? 1 : 0}) [[unlikely]]
+      throw std::runtime_error(std::string("Internal error: invalid ") + what + " grid shape.");
+  return native;
+}
+
+template <typename T, typename I>
+inline nb::tuple signed_measure_to_python(Gudhi::multi_persistence::Signed_measure<I, T>&& sm, std::size_t width) {
+  const std::size_t rows = sm.values.size();
+  if (sm.coordinates.size() != rows * width) throw std::logic_error("Internal error: inconsistent signed measure.");
+  return nb::make_tuple(nb::cast(multipers::nanobind_utils::owned_array<I>(std::move(sm.coordinates), {rows, width})),
+                        nb::cast(multipers::nanobind_utils::owned_array<T>(std::move(sm.values), {rows})));
+}
+
+template <typename T, typename I>
+inline nb::tuple compute_hilbert_signed_measure(nb::handle slicer,
+                                                const std::vector<I>& grid_shape,
+                                                const std::vector<I>& degrees,
+                                                bool zero_pad,
+                                                int n_jobs,
+                                                bool verbose,
+                                                bool ignore_inf) {
+  const auto& native = invariant_slicer(slicer, grid_shape, zero_pad, "Hilbert");
+  if (native.get_number_of_parameters() < 2)
+    throw std::logic_error("Not implemented for " + std::to_string(native.get_number_of_parameters()) +
+                           " < 2 parameters.");
+  Gudhi::multi_persistence::Signed_measure<I, T> sm;
+  {
+    nb::gil_scoped_release release;
+    sm = Gudhi::multi_persistence::compute_hilbert_signed_measure<T, I>(
+        native, grid_shape, degrees, zero_pad, ignore_inf, verbose, n_jobs);
+  }
+  return signed_measure_to_python<T, I>(std::move(sm), 1 + grid_shape.size());
+}
+
+template <typename T, typename I>
+inline nb::tuple compute_hilbert_signed_measure_sparse(nb::handle slicer,
+                                                       const std::vector<I>& grid_shape,
+                                                       const std::vector<I>& degrees,
+                                                       bool zero_pad,
+                                                       int n_jobs,
+                                                       bool ignore_inf,
+                                                       bool verbose) {
+  const auto& native = invariant_slicer(slicer, grid_shape, zero_pad, "sparse Hilbert");
+  Gudhi::multi_persistence::Signed_measure<I, T> sm;
+  {
+    nb::gil_scoped_release release;
+    sm = Gudhi::multi_persistence::compute_sparse_hilbert_signed_measure<T, I>(
+        native, grid_shape, degrees, zero_pad, ignore_inf, verbose, n_jobs);
+  }
+  return signed_measure_to_python<T, I>(std::move(sm), 1 + grid_shape.size());
+}
+
+template <typename T, typename I>
+inline nb::tuple compute_rank_tensor(nb::handle slicer,
+                                     const std::vector<I>& grid_shape,
+                                     const std::vector<I>& degrees,
+                                     int n_jobs,
+                                     bool ignore_inf) {
+  const auto& native = invariant_slicer(slicer, grid_shape, false, "rank tensor");
+  std::pair<std::vector<T>, std::vector<I>> tensor;
+  {
+    nb::gil_scoped_release release;
+    tensor = Gudhi::multi_persistence::compute_rank_invariant<T, I>(native, grid_shape, degrees, ignore_inf, n_jobs);
+  }
+  // [degree slot, birth axes..., death axes...]; repeated degrees keep separate slots.
+  const std::size_t total = tensor.first.size();
+  return nb::make_tuple(nb::cast(multipers::nanobind_utils::owned_array<T>(std::move(tensor.first), {total})),
+                        nb::cast(tensor.second));
+}
+
+template <typename T, typename I>
+inline nb::tuple compute_rank_signed_measure_sparse(nb::handle slicer,
+                                                    const std::vector<I>& grid_shape,
+                                                    const std::vector<I>& degrees,
+                                                    bool zero_pad,
+                                                    int n_jobs,
+                                                    bool ignore_inf) {
+  const auto& native = invariant_slicer(slicer, grid_shape, zero_pad, "sparse rank");
+  Gudhi::multi_persistence::Signed_measure<I, T> sm;
+  {
+    nb::gil_scoped_release release;
+    sm = Gudhi::multi_persistence::compute_sparse_rank_signed_measure<T, I>(
+        native, grid_shape, degrees, zero_pad, ignore_inf, n_jobs);
+  }
+  return signed_measure_to_python<T, I>(std::move(sm), 1 + 2 * grid_shape.size());
+}
+
+inline Gudhi::multi_persistence::Module_interface<double> compute_module_approximation_from_slicer(
+    nb::handle slicer,
+    const std::vector<double>& direction,
+    double max_error,
+    Gudhi::multi_persistence::Box<double> box,
     bool threshold,
     bool complete,
     bool verbose,
     int n_jobs) {
-  if (box_array.shape(0) != 2 || (direction.size() != 0 && box_array.shape(1) != direction.size())) {
-    throw nanobind::value_error("box must have shape (2, num_parameters).");
+  auto& native = nb::cast<Gudhi::multi_persistence::Slicer&>(slicer);
+  const auto grades = native.grade_view();
+  const auto& backend = native.backend_options();
+  if (grades.scalar != Gudhi::multi_persistence::Grade_scalar::Float64 ||
+      grades.encoding != Gudhi::multi_persistence::Grade_encoding::Physical) {
+    throw std::runtime_error("Module approximation requires physical float64 grades.");
   }
-  if (!has_slicer_template_id(slicer)) {
-    throw std::runtime_error("Unsupported slicer type for module approximation.");
+  if ((backend.kind != Gudhi::multi_persistence::Backend_kind::Matrix &&
+       backend.kind != Gudhi::multi_persistence::Backend_kind::Graph) ||
+      !backend.vineyard) {
+    throw std::runtime_error("Module approximation requires a Matrix or Graph vineyard backend.");
   }
-  return dispatch_slicer_by_template_id(
-      template_id_of(slicer), [&]<typename D>() -> Gudhi::multi_persistence::Module_interface<T> {
-        auto& wrapper = nanobind::cast<typename D::interface&>(slicer);
-        return module_approximation_from_desc<D, T>(
-            wrapper, direction, max_error, box_array, threshold, complete, verbose, n_jobs);
-      });
+  Gudhi::multi_persistence::Module<double> mod;
+  {
+    nb::gil_scoped_release release;
+    mod = Gudhi::multi_persistence::multiparameter_module_approximation(native,
+                                                                        max_error,
+                                                                        box.get_lower_corner(),
+                                                                        box.get_upper_corner(),
+                                                                        direction,
+                                                                        threshold,
+                                                                        complete,
+                                                                        verbose,
+                                                                        n_jobs);
+  }
+  return {std::move(mod), std::move(box)};
 }
 
-}  // namespace mpnb
+}  // namespace multipers::slicer_bindings
 
-#endif  // MP_PY_SLICER_NANOBIND_H_INCLUDED
+#endif

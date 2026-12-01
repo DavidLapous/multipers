@@ -113,7 +113,6 @@ target_sources(
   multipers__slicer_nanobind
   PRIVATE "${CMAKE_SOURCE_DIR}/multipers/graph_mph0/nanobind_interface.cpp"
 )
-target_compile_definitions(multipers__slicer_nanobind PRIVATE MULTIPERS_BUILD_CORE_TEMPLATES=1)
 
 multipers_add_extension(
   NAME _mma_nanobind

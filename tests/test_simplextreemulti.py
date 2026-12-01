@@ -140,16 +140,10 @@ def test_4():
 
     s = mp.Slicer(st, vineyard=True)
 
-    # as row order does not really matter and
-    # the order can change if the strategy behind get_filtrations_values changes
-    # i.e. avoids updating the test every time
-    def sort_rows(arr):
-        order = np.lexsort((arr[:, 1], arr[:, 0]))
-        return arr[order]
-
+    # Corners of a k-critical grade are stored in canonical (lexicographic) order.
     assert np.array_equal(
-        sort_rows(s.get_filtrations_values()),
-        sort_rows(array(
+        s.get_filtrations_values(),
+        array(
             [
                 [0.0, 1.0],
                 [1.0, 0.0],
@@ -165,11 +159,11 @@ def test_4():
                 [1.0, 0.0],
                 [0.5, 2.5],
                 [1.0, 2.0],
-                [2.5, 0.5],
-                [2.0, 1.0],
                 [1.5, 1.5],
+                [2.0, 1.0],
+                [2.5, 0.5],
             ]
-        )),
+        ),
     ), "Invalid conversion from kcritical st to kcritical slicer."
     death_curve = np.asarray(
         mp.module_approximation(s, box=[[0, 0], [3, 3]])
@@ -298,33 +292,33 @@ def test_project_on_line_does_not_require_gudhi_thisptr(monkeypatch):
     assert projected == reference
 
 
-# def test_linear_projections_does_not_require_gudhi_thisptr(monkeypatch):
-#     stm = random_st(num_parameters=3)
-#     linear_forms = np.asarray([[1.0, 0.0, 0.0], [0.5, 1.0, 0.25]])
-#     reference = stm.linear_projections(linear_forms)
-#     original_cls = gd.SimplexTree
+def test_linear_projections_does_not_require_gudhi_thisptr(monkeypatch):
+    stm = random_st(num_parameters=3)
+    linear_forms = np.asarray([[1.0, 0.0, 0.0], [0.5, 1.0, 0.25]])
+    reference = stm.linear_projections(linear_forms)
+    original_cls = gd.SimplexTree
 
-#     class NoThisPtrSimplexTree:
-#         def __init__(self, other=None):
-#             assert other is None
-#             self._tree = original_cls()
+    class NoThisPtrSimplexTree:
+        def __init__(self, other=None):
+            assert other is None
+            self._tree = original_cls()
 
-#         def __getattr__(self, name):
-#             if name == "thisptr":
-#                 raise AssertionError(
-#                     "linear_projections accessed gudhi.SimplexTree.thisptr"
-#                 )
-#             return getattr(self._tree, name)
+        def __getattr__(self, name):
+            if name == "thisptr":
+                raise AssertionError(
+                    "linear_projections accessed gudhi.SimplexTree.thisptr"
+                )
+            return getattr(self._tree, name)
 
-#         def __eq__(self, other):
-#             return self._tree == getattr(other, "_tree", other)
+        def __eq__(self, other):
+            return self._tree == getattr(other, "_tree", other)
 
-#     monkeypatch.setattr(gd, "SimplexTree", NoThisPtrSimplexTree)
-#     projected = stm.linear_projections(linear_forms)
+    monkeypatch.setattr(gd, "SimplexTree", NoThisPtrSimplexTree)
+    projected = stm.linear_projections(linear_forms)
 
-#     assert len(projected) == len(reference)
-#     for out, ref in zip(projected, reference):
-#         assert out == ref
+    assert len(projected) == len(reference)
+    for out, ref in zip(projected, reference):
+        assert out == ref
 
 
 def test_astypes():

@@ -4,6 +4,7 @@
 #include <nanobind/stl/vector.h>
 
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -12,7 +13,6 @@
 #include "ext_interface/muphasa_interface.hpp"
 
 #if !MULTIPERS_DISABLE_MUPHASA_INTERFACE
-#include "ext_interface/nanobind_registry_helpers.hpp"
 #include "ext_interface/nanobind_registry_runtime.hpp"
 #endif
 
@@ -22,8 +22,6 @@ using namespace nb::literals;
 #if !MULTIPERS_DISABLE_MUPHASA_INTERFACE
 namespace mpmi {
 
-using CanonicalWrapper = multipers::nanobind_helpers::canonical_contiguous_i32_slicer_wrapper;
-
 inline multipers::packed_morphism_columns packed_columns(
     nb::ndarray<nb::numpy, const std::uint64_t, nb::ndim<1>, nb::c_contig> indptr,
     nb::ndarray<nb::numpy, const std::uint32_t, nb::ndim<1>, nb::c_contig> indices) {
@@ -31,28 +29,25 @@ inline multipers::packed_morphism_columns packed_columns(
 }
 
 void require_grid_squeezed_integer_slicer(const nb::object& slicer) {
-  multipers::nanobind_helpers::visit_const_slicer_wrapper(
-      slicer, []<typename Desc>(const typename Desc::interface& wrapper) {
-        if (!multipers::nanobind_helpers::has_nonempty_filtration_grid(wrapper.get_filtration_grid())) {
-          throw std::invalid_argument("Muphasa backend expects a grid-squeezed slicer.");
-        }
-        if constexpr (std::is_floating_point_v<typename Desc::value_type>) {
-          throw std::invalid_argument("Muphasa backend expects a grid-squeezed integer-coordinate slicer.");
-        }
-      });
+  const auto& native = *multipers::nanobind_helpers::cast_slicer(slicer);
+  if (!multipers::nanobind_helpers::has_nonempty_filtration_grid(slicer.attr("filtration_grid"))) {
+    throw std::invalid_argument("Muphasa backend expects a grid-squeezed slicer.");
+  }
+  const auto scalar = native.grade_view().scalar;
+  if (scalar != Gudhi::multi_persistence::Grade_scalar::Int32 &&
+      scalar != Gudhi::multi_persistence::Grade_scalar::Int64) {
+    throw std::invalid_argument("Muphasa backend expects a grid-squeezed integer-coordinate slicer.");
+  }
 }
 
 nb::object minimal_presentation_for_target(nb::object target, int degree, bool full_resolution, bool verbose) {
-  auto& input_wrapper = nb::cast<CanonicalWrapper&>(target);
-  nb::object out = nb::borrow<nb::object>(nb::type<CanonicalWrapper>())();
-  auto& out_wrapper = nb::cast<CanonicalWrapper&>(out);
+  const auto& input = *multipers::nanobind_helpers::cast_slicer(target);
+  std::optional<Gudhi::multi_persistence::Multi_parameter_filtered_complex> complex;
   std::string error;
   {
     nb::gil_scoped_release release;
     try {
-      auto complex =
-          multipers::muphasa_minpres_contiguous_interface(input_wrapper.get_slicer(), degree, full_resolution, verbose);
-      multipers::build_slicer_from_complex(out_wrapper.get_slicer(), complex);
+      complex = multipers::muphasa_minpres_contiguous_interface(input, degree, full_resolution, verbose);
     } catch (const std::exception& exc) {
       error = exc.what();
     } catch (...) {
@@ -62,31 +57,31 @@ nb::object minimal_presentation_for_target(nb::object target, int degree, bool f
   if (!error.empty()) {
     throw std::runtime_error(error);
   }
-  return out;
+  return multipers::nanobind_helpers::build_slicer_object_from_complex(target, std::move(*complex));
 }
 
-nb::object algebra_operation_for_targets(CanonicalWrapper& source_wrapper,
-                                         CanonicalWrapper& target_wrapper,
+nb::object algebra_operation_for_targets(nb::object source,
+                                         nb::object target,
                                          const multipers::packed_morphism_columns& columns,
                                          int degree,
                                          const std::string& op) {
-  nb::object out = nb::borrow<nb::object>(nb::type<CanonicalWrapper>())();
-  auto& out_wrapper = nb::cast<CanonicalWrapper&>(out);
+  const auto& source_slicer = *multipers::nanobind_helpers::cast_slicer(source);
+  const auto& target_slicer = *multipers::nanobind_helpers::cast_slicer(target);
+  std::optional<Gudhi::multi_persistence::Multi_parameter_filtered_complex> complex;
   std::string error;
   {
     nb::gil_scoped_release release;
     try {
-      auto source_input = multipers::muphasa_detail::convert_contiguous_slicer_to_input<int>(source_wrapper.get_slicer());
-      auto target_input = multipers::muphasa_detail::convert_contiguous_slicer_to_input<int>(target_wrapper.get_slicer());
+      auto source_input = multipers::muphasa_detail::convert_contiguous_slicer_to_input<int>(source_slicer);
+      auto target_input = multipers::muphasa_detail::convert_contiguous_slicer_to_input<int>(target_slicer);
       if (source_input.num_parameters != target_input.num_parameters) {
         throw std::invalid_argument("Muphasa source/target parameter counts must agree.");
       }
       std::lock_guard<std::mutex> lock(multipers::muphasa_detail::muphasa_interface_mutex());
       auto raw = multipers::muphasa_detail::compute_free_morphism_op(source_input, target_input, columns, degree, op);
       auto converted = multipers::muphasa_detail::convert_raw_to_output<int>(std::move(raw), degree);
-      auto complex = multipers::build_contiguous_i32_slicer_from_output<int>(
+      complex = multipers::build_contiguous_i64_slicer_from_output<int>(
           converted.filtration_values, converted.boundaries, converted.dimensions);
-      multipers::build_slicer_from_complex(out_wrapper.get_slicer(), complex);
     } catch (const std::exception& exc) {
       error = exc.what();
     } catch (...) {
@@ -96,7 +91,8 @@ nb::object algebra_operation_for_targets(CanonicalWrapper& source_wrapper,
   if (!error.empty()) {
     throw std::runtime_error(error);
   }
-  return out;
+  return multipers::nanobind_helpers::build_slicer_object_from_complex(op == "kernel" ? source : target,
+                                                                       std::move(*complex));
 }
 
 }  // namespace mpmi
@@ -126,26 +122,15 @@ NB_MODULE(_muphasa_interface, m) {
         throw std::runtime_error("Muphasa interface is disabled at compile time.");
 #else
         if (op != "kernel" && op != "image") {
-          throw std::invalid_argument(
-              "Muphasa kernel/image are supported but quotient/coimage are not yet bound.");
+          throw std::invalid_argument("Muphasa kernel/image are supported but quotient/coimage are not yet bound.");
         }
         if (!multipers::muphasa_interface_available()) {
           throw std::runtime_error("Muphasa interface is not available.");
         }
         mpmi::require_grid_squeezed_integer_slicer(source);
         mpmi::require_grid_squeezed_integer_slicer(target);
-        auto source_canonical = multipers::nanobind_helpers::ensure_canonical_contiguous_i32_slicer_object(source);
-        auto target_canonical = multipers::nanobind_helpers::ensure_canonical_contiguous_i32_slicer_object(target);
-        auto& source_wrapper = nb::cast<mpmi::CanonicalWrapper&>(source_canonical);
-        auto& target_wrapper = nb::cast<mpmi::CanonicalWrapper&>(target_canonical);
-        const nb::object& owner = op == "kernel" ? source : target;
-        const nb::object& owner_target = op == "kernel" ? source_canonical : target_canonical;
         auto columns = mpmi::packed_columns(column_indptr, row_indices);
-        nb::object out = mpmi::algebra_operation_for_targets(source_wrapper, target_wrapper, columns, degree, op);
-        if (owner_target.ptr() == owner.ptr()) {
-          return out;
-        }
-        return multipers::nanobind_helpers::astype_slicer_to_original_type(owner, out);
+        return mpmi::algebra_operation_for_targets(source, target, columns, degree, op);
 #endif
       },
       "op"_a,
@@ -168,10 +153,7 @@ NB_MODULE(_muphasa_interface, m) {
           throw std::runtime_error("Muphasa interface is not available.");
         }
         mpmi::require_grid_squeezed_integer_slicer(slicer);
-        return multipers::nanobind_helpers::run_with_canonical_contiguous_i32_slicer_output(
-            slicer, [&](const nb::object& target) {
-              return mpmi::minimal_presentation_for_target(target, degree, full_resolution, verbose);
-            });
+        return mpmi::minimal_presentation_for_target(slicer, degree, full_resolution, verbose);
 #endif
       },
       "slicer"_a,

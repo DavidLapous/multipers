@@ -1,8 +1,11 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -72,17 +75,16 @@ mpfree_minpres_with_generators_output<index_type> mpfree_minpres_with_generators
 
 namespace multipers {
 
-template <typename contiguous_slicer_type>
-contiguous_f64_complex mpfree_minpres_contiguous_interface(contiguous_slicer_type& input,
-                                                           int degree,
-                                                           bool full_resolution = true,
-                                                           bool use_chunk = true,
-                                                           bool use_clearing = false,
-                                                           bool verbose_output = false);
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex mpfree_minpres_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& input,
+    int degree,
+    bool full_resolution = true,
+    bool use_chunk = true,
+    bool use_clearing = false,
+    bool verbose_output = false);
 
-template <typename contiguous_slicer_type>
-std::pair<contiguous_f64_complex, mpfree_generator_matrix_output<int> >
-mpfree_minpres_with_generators_contiguous_interface(contiguous_slicer_type& input,
+inline std::pair<Gudhi::multi_persistence::Multi_parameter_filtered_complex, mpfree_generator_matrix_output<int> >
+mpfree_minpres_with_generators_contiguous_interface(const Gudhi::multi_persistence::Slicer& input,
                                                     int degree,
                                                     bool full_resolution = true,
                                                     bool use_chunk = false,
@@ -96,8 +98,6 @@ mpfree_minpres_with_generators_contiguous_interface(contiguous_slicer_type& inpu
 #define MULTIPERS_HAS_MPFREE_INTERFACE 1
 #include <mpfree/mpfree.h>
 #include <mpp_utils/Graded_matrix.h>
-#include <mpp_utils/Pre_column_struct.h>
-#include <mpp_utils/create_graded_matrices_from_pre_column_struct.h>
 #else
 #define MULTIPERS_HAS_MPFREE_INTERFACE 0
 #endif
@@ -128,23 +128,25 @@ struct mpfree_raw_result {
   bool has_generators = false;
 };
 
-inline std::size_t first_index_of_dimension(const std::vector<int>& dimensions, int dim) {
+template <typename Dimensions>
+inline std::size_t first_index_of_dimension(const Dimensions& dimensions, int dim) {
   return static_cast<std::size_t>(std::lower_bound(dimensions.begin(), dimensions.end(), dim) - dimensions.begin());
 }
 
-inline Grade pair_to_grade(const std::pair<double, double>& grade) {
-  Grade out;
-  out.at = {grade.first, grade.second};
-  return out;
+inline int checked_mpfree_rank(std::size_t rank) {
+  if (rank > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+    throw std::overflow_error("Chain degree rank exceeds mpfree's signed int index range.");
+  }
+  return static_cast<int>(rank);
 }
 
-template <typename index_type>
-inline std::vector<phat::index> convert_boundary(const std::vector<index_type>& boundary,
-                                                 std::size_t row_begin,
-                                                 std::size_t row_end,
-                                                 const std::string& matrix_name,
-                                                 std::size_t column) {
-  std::vector<phat::index> out;
+template <typename Boundary>
+inline void convert_boundary(const Boundary& boundary,
+                             std::size_t row_begin,
+                             std::size_t row_end,
+                             const std::string& matrix_name,
+                             std::size_t column,
+                             std::vector<phat::index>& out) {
   out.reserve(boundary.size());
   for (const auto idx : boundary) {
     if (idx < 0) {
@@ -157,44 +159,79 @@ inline std::vector<phat::index> convert_boundary(const std::vector<index_type>& 
     }
     out.push_back(static_cast<phat::index>(id - row_begin));
   }
-  std::sort(out.begin(), out.end());
-  return out;
 }
 
-template <typename index_type>
-inline void assign_column_grades(Graded_matrix& matrix,
-                                 const std::vector<std::pair<double, double> >& filtration_values,
-                                 std::size_t col_begin,
-                                 std::size_t col_end) {
-  matrix.grades.resize(col_end - col_begin);
-  for (std::size_t i = col_begin; i < col_end; ++i) {
-    matrix.grades[i - col_begin] = pair_to_grade(filtration_values[i]);
+template <typename MiddleGrade, typename UpperGrade, typename LowerColumn, typename UpperColumn>
+inline std::array<Graded_matrix, 2> make_mpfree_chain_matrices(std::size_t lower_rank,
+                                                               std::size_t middle_rank,
+                                                               std::size_t upper_rank,
+                                                               MiddleGrade middle_grade,
+                                                               UpperGrade upper_grade,
+                                                               LowerColumn lower_column,
+                                                               UpperColumn upper_column) {
+  const int n_lower = checked_mpfree_rank(lower_rank);
+  const int n_middle = checked_mpfree_rank(middle_rank);
+  const int n_upper = checked_mpfree_rank(upper_rank);
+  std::array<Graded_matrix, 2> matrices;
+  auto& upper = matrices[0];
+  auto& lower = matrices[1];
+  upper.set_dimensions(n_middle, n_upper);
+  lower.set_dimensions(n_lower, n_middle);
+  upper.num_rows = n_middle;
+  lower.num_rows = n_lower;
+  for (auto& matrix : matrices) {
+    matrix.number_of_parameters = 2;
+    matrix.grade_indices_assigned = false;
   }
-}
+  upper.grades.resize(upper_rank);
+  lower.grades.resize(middle_rank);
+  upper.row_grades.resize(middle_rank);
 
-template <typename index_type>
-inline void assign_row_grades(Graded_matrix& matrix,
-                              const std::vector<std::pair<double, double> >& filtration_values,
-                              std::size_t row_begin,
-                              std::size_t row_end) {
-  matrix.row_grades.clear();
-  matrix.row_grades.reserve(row_end - row_begin);
-  for (std::size_t i = row_begin; i < row_end; ++i) {
-    matrix.row_grades.push_back(pair_to_grade(filtration_values[i]));
+  // Match Sort_pre_column_colex exactly: y, x, then original local ID.
+  // Sorting IDs avoids moving owning grades and boundaries through a prematrix.
+  const auto colex_order = [](std::size_t size, auto grade_at) {
+    std::vector<phat::index> order(size);
+    std::iota(order.begin(), order.end(), phat::index{0});
+    typename Graded_matrix::Coordinate_traits::Compare compare;
+    std::sort(order.begin(), order.end(), [&](phat::index a, phat::index b) {
+      const auto ga = grade_at(static_cast<std::size_t>(a));
+      const auto gb = grade_at(static_cast<std::size_t>(b));
+      if (compare(ga.second, gb.second)) return true;
+      if (compare(gb.second, ga.second)) return false;
+      if (compare(ga.first, gb.first)) return true;
+      if (compare(gb.first, ga.first)) return false;
+      return a < b;
+    });
+    return order;
+  };
+  const auto middle_order = colex_order(middle_rank, middle_grade);
+  std::vector<phat::index> middle_to_sorted(middle_rank);
+  std::vector<phat::index> column;
+  for (std::size_t sorted = 0; sorted < middle_rank; ++sorted) {
+    const auto original = static_cast<std::size_t>(middle_order[sorted]);
+    middle_to_sorted[original] = static_cast<phat::index>(sorted);
+    const auto grade = middle_grade(original);
+    lower.grades[sorted].at = {grade.first, grade.second};
+    upper.row_grades[sorted].at = {grade.first, grade.second};
+    column.clear();
+    lower_column(original, column);
+    std::sort(column.begin(), column.end());
+    lower.set_col(static_cast<phat::index>(sorted), column);
   }
-}
-
-template <typename index_type>
-inline void fill_boundaries(Graded_matrix& matrix,
-                            const std::vector<std::vector<index_type> >& boundaries,
-                            std::size_t col_begin,
-                            std::size_t col_end,
-                            std::size_t row_begin,
-                            std::size_t row_end,
-                            const std::string& matrix_name) {
-  for (std::size_t i = col_begin; i < col_end; ++i) {
-    matrix.set_col(i - col_begin, convert_boundary(boundaries[i], row_begin, row_end, matrix_name, i - col_begin));
+  const auto upper_order = colex_order(upper_rank, upper_grade);
+  for (std::size_t sorted = 0; sorted < upper_rank; ++sorted) {
+    const auto original = static_cast<std::size_t>(upper_order[sorted]);
+    const auto grade = upper_grade(original);
+    upper.grades[sorted].at = {grade.first, grade.second};
+    column.clear();
+    upper_column(original, column);
+    for (auto& row : column) row = middle_to_sorted[static_cast<std::size_t>(row)];
+    std::sort(column.begin(), column.end());
+    // Preserve the provider's duplicate handling; experimental topology has
+    // already canonicalized F2 incidences at its untrusted-input boundary.
+    upper.set_col(static_cast<phat::index>(sorted), column);
   }
+  return matrices;
 }
 
 template <typename index_type>
@@ -295,7 +332,7 @@ inline void chunk_preprocessing_with_surviving_rows_fallback(GradedMatrix& M1,
   std::vector<index> col;
   M1.sync();
 #pragma omp parallel for schedule(guided, 1), private(col)
-  for (index r = 0; r < global_indices.size(); r++) {
+  for (index r = 0; r < static_cast<index>(global_indices.size()); r++) {
     col.clear();
     index i = global_indices[r];
     while (!M1.is_empty(i)) {
@@ -346,7 +383,7 @@ inline void chunk_preprocessing_with_surviving_rows_fallback(GradedMatrix& M1,
       M1.grades[j] = M1.grades[i];
       std::vector<index> current_col;
       M1.get_col(i, current_col);
-      for (index k = 0; k < current_col.size(); k++) {
+      for (index k = 0; k < static_cast<index>(current_col.size()); k++) {
         current_col[k] = new_row_index[current_col[k]];
       }
       M1.set_col(j, current_col);
@@ -443,7 +480,7 @@ inline void minimize_with_kept_rows_fallback(GradedMatrixInput& M,
   std::vector<Column> new_cols(cols_to_keep.size());
   VVM.sync();
 #pragma omp parallel for schedule(guided, 1)
-  for (index k = 0; k < cols_to_keep.size(); k++) {
+  for (index k = 0; k < static_cast<index>(cols_to_keep.size()); k++) {
     Column& col = new_cols[k];
     index i = cols_to_keep[k];
     while (!VVM.is_empty(i)) {
@@ -478,9 +515,9 @@ inline void minimize_with_kept_rows_fallback(GradedMatrixInput& M,
     }
   }
 
-  for (index i = 0; i < cols_to_keep.size(); i++) {
+  for (index i = 0; i < static_cast<index>(cols_to_keep.size()); i++) {
     Column& col = new_cols[i];
-    for (int j = 0; j < col.size(); j++) {
+    for (index j = 0; j < static_cast<index>(col.size()); j++) {
       assert(index_map.count(col[j]));
       col[j] = index_map[col[j]];
     }
@@ -491,7 +528,7 @@ inline void minimize_with_kept_rows_fallback(GradedMatrixInput& M,
   result.num_rows = index_map.size();
   result.grades = col_grades;
   std::copy(res_row_grades.begin(), res_row_grades.end(), std::back_inserter(result.row_grades));
-  for (int i = 0; i < cols_to_keep.size(); i++) {
+  for (index i = 0; i < static_cast<index>(cols_to_keep.size()); i++) {
     result.set_col(i, new_cols[i]);
   }
   mpp_utils::assign_grade_indices(result);
@@ -579,41 +616,12 @@ inline mpfree_interface_output<index_type> convert_minpres_to_output(Graded_matr
   return out;
 }
 
-template <typename index_type, typename contiguous_slicer_type>
-inline mpfree_interface_input<index_type> convert_contiguous_slicer_to_input(contiguous_slicer_type& slicer) {
-  mpfree_interface_input<index_type> input;
-
-  const auto dimensions = slicer.get_dimensions();
-  const auto& boundaries = slicer.get_boundaries();
-  auto& filtrations = slicer.get_filtration_values();
-  const std::size_t num_generators = dimensions.size();
-
-  if (boundaries.size() != num_generators || filtrations.size() != num_generators) {
-    throw std::invalid_argument("Invalid slicer content: sizes of filtrations, boundaries and dimensions differ.");
-  }
-
-  input.dimensions = dimensions;
-  input.boundaries.resize(num_generators);
-  input.filtration_values.resize(num_generators);
-
-  for (std::size_t i = 0; i < num_generators; ++i) {
-    input.boundaries[i].reserve(boundaries[i].size());
-    for (const auto idx : boundaries[i]) {
-      input.boundaries[i].push_back(static_cast<index_type>(idx));
-    }
-
-    if (filtrations[i].num_parameters() != 2 || filtrations[i].num_generators() != 1) {
-      throw std::invalid_argument(
-          "mpfree contiguous bridge expects 1-critical contiguous slicers with exactly 2 filtration parameters.");
-    }
-    input.filtration_values[i] = std::make_pair(filtrations[i](0, 0), filtrations[i](0, 1));
-  }
-
-  return input;
-}
-
-template <typename index_type>
-inline mpfree_raw_result compute_mpfree_minpres_raw(const mpfree_interface_input<index_type>& input,
+template <typename Dimensions, typename GradeAt, typename BoundaryAt>
+inline mpfree_raw_result compute_mpfree_minpres_raw(const Dimensions& dimensions,
+                                                    std::size_t num_grades,
+                                                    std::size_t num_boundaries,
+                                                    GradeAt grade_at,
+                                                    BoundaryAt boundary_at,
                                                     int degree,
                                                     bool use_chunk,
                                                     bool use_clearing,
@@ -633,52 +641,42 @@ inline mpfree_raw_result compute_mpfree_minpres_raw(const mpfree_interface_input
   if (degree < 0) {
     throw std::invalid_argument("mpfree interface expects a non-negative homological degree.");
   }
+  if (degree > std::numeric_limits<int>::max() - 2) {
+    throw std::invalid_argument("mpfree homological degree must leave room for two resolution degrees.");
+  }
 
-  if (input.filtration_values.size() != input.boundaries.size() ||
-      input.filtration_values.size() != input.dimensions.size()) {
+  if (num_grades != num_boundaries || num_grades != dimensions.size()) {
     throw std::invalid_argument("Invalid multipers input: sizes of filtrations, boundaries and dimensions differ.");
   }
 
-  if (!std::is_sorted(input.dimensions.begin(), input.dimensions.end())) {
+  if (!std::is_sorted(dimensions.begin(), dimensions.end())) {
     throw std::invalid_argument("Dimensions are expected to be sorted in non-decreasing order.");
   }
 
-  const std::size_t start_dm1 = first_index_of_dimension(input.dimensions, degree - 1);
-  const std::size_t start_d = first_index_of_dimension(input.dimensions, degree);
-  const std::size_t start_dp1 = first_index_of_dimension(input.dimensions, degree + 1);
-  const std::size_t start_dp2 = first_index_of_dimension(input.dimensions, degree + 2);
+  const std::size_t start_dm1 = first_index_of_dimension(dimensions, degree - 1);
+  const std::size_t start_d = first_index_of_dimension(dimensions, degree);
+  const std::size_t start_dp1 = first_index_of_dimension(dimensions, degree + 1);
+  const std::size_t start_dp2 = first_index_of_dimension(dimensions, degree + 2);
 
   const auto n_dm1 = start_d - start_dm1;
   const auto n_d = start_dp1 - start_d;
   const auto n_dp1 = start_dp2 - start_dp1;
 
-  using Pre_column = mpp_utils::Pre_column_struct<Grade>;
-  std::vector<std::vector<Pre_column> > pre_matrices(2);
-  pre_matrices[0].reserve(n_dp1);
-  pre_matrices[1].reserve(n_d);
+  auto matrices = make_mpfree_chain_matrices(
+      n_dm1,
+      n_d,
+      n_dp1,
+      [&](std::size_t col) { return grade_at(start_d + col); },
+      [&](std::size_t col) { return grade_at(start_dp1 + col); },
+      [&](std::size_t col, std::vector<phat::index>& out) {
+        convert_boundary(boundary_at(start_d + col), start_dm1, start_d, "Lower matrix", col, out);
+      },
+      [&](std::size_t col, std::vector<phat::index>& out) {
+        convert_boundary(boundary_at(start_dp1 + col), start_d, start_dp1, "Upper matrix", col, out);
+      });
 
-  for (std::size_t i = start_dp1; i < start_dp2; ++i) {
-    auto boundary = convert_boundary(input.boundaries[i], start_d, start_dp1, "Upper matrix", i - start_dp1);
-    auto grade = pair_to_grade(input.filtration_values[i]);
-    pre_matrices[0].emplace_back(static_cast<mpp_utils::index>(i - start_dp1), grade, boundary);
-  }
-
-  for (std::size_t i = start_d; i < start_dp1; ++i) {
-    auto boundary = convert_boundary(input.boundaries[i], start_dm1, start_d, "Lower matrix", i - start_d);
-    auto grade = pair_to_grade(input.filtration_values[i]);
-    pre_matrices[1].emplace_back(static_cast<mpp_utils::index>(i - start_d), grade, boundary);
-  }
-
-  std::vector<Graded_matrix> matrices;
-  mpp_utils::create_graded_matrices_from_pre_column_struct(
-      pre_matrices, matrices, static_cast<int>(n_dm1), false, true);
-
-  if (matrices.size() != 2) {
-    throw std::runtime_error("Internal mpfree conversion failure: expected two graded matrices.");
-  }
-
-  Graded_matrix gm_upper = std::move(matrices[0]);
-  Graded_matrix gm_lower = std::move(matrices[1]);
+  auto& gm_upper = matrices[0];
+  auto& gm_lower = matrices[1];
 
   if (!capture_generators) {
     mpfree_raw_result out;
@@ -742,6 +740,70 @@ inline mpfree_raw_result compute_mpfree_minpres_raw(const mpfree_interface_input
   return out;
 }
 
+template <typename index_type>
+inline mpfree_raw_result compute_mpfree_minpres_raw(const mpfree_interface_input<index_type>& input,
+                                                    int degree,
+                                                    bool use_chunk,
+                                                    bool use_clearing,
+                                                    bool verbose_output,
+                                                    bool capture_generators) {
+  return compute_mpfree_minpres_raw(
+      input.dimensions,
+      input.filtration_values.size(),
+      input.boundaries.size(),
+      [&](std::size_t cell) { return input.filtration_values[cell]; },
+      [&](std::size_t cell) -> const auto& { return input.boundaries[cell]; },
+      degree,
+      use_chunk,
+      use_clearing,
+      verbose_output,
+      capture_generators);
+}
+
+inline mpfree_raw_result compute_mpfree_minpres_raw_from_slicer(const Gudhi::multi_persistence::Slicer& slicer,
+                                                                int degree,
+                                                                bool use_chunk,
+                                                                bool use_clearing,
+                                                                bool verbose_output,
+                                                                bool capture_generators) {
+  const auto dimensions = slicer.get_dimensions();
+  const auto encoding = slicer.grade_view().encoding;
+  return dispatch_slicer_grades(slicer, [&]<typename T>(const auto& filtrations) {
+    for (std::size_t cell = 0; cell < filtrations.size(); ++cell) {
+      const auto filtration = filtrations[cell];
+      if (filtration.num_parameters() != 2 || filtration.num_generators() != 1) {
+        throw std::invalid_argument("mpfree bridge expects 1-critical slicers with exactly 2 filtration parameters.");
+      }
+    }
+    return compute_mpfree_minpres_raw(
+        dimensions,
+        filtrations.size(),
+        dimensions.size(),
+        [&](std::size_t cell) {
+          return std::make_pair(checked_provider_double(filtrations[cell](0, 0), encoding),
+                                checked_provider_double(filtrations[cell](0, 1), encoding));
+        },
+        [&](std::size_t cell) { return slicer.get_boundary(cell); },
+        degree,
+        use_chunk,
+        use_clearing,
+        verbose_output,
+        capture_generators);
+  });
+}
+
+template <typename index_type>
+inline mpfree_minpres_with_generators_output<index_type>
+convert_minpres_with_generators_to_output(mpfree_raw_result& raw, int degree, bool full_resolution) {
+  auto row_order = row_order_for_output(raw.min_rep, full_resolution);
+  auto generator_matrix = convert_generator_matrix_to_output<index_type>(
+      raw.kernel_basis, raw.chain_row_grades, raw.chain_row_indices, raw.surviving_rows, row_order, raw.min_rep);
+  mpfree_minpres_with_generators_output<index_type> out;
+  out.minimal_presentation = convert_minpres_to_output<index_type>(raw.min_rep, degree, full_resolution);
+  out.generator_matrix = std::move(generator_matrix);
+  return out;
+}
+
 }  // namespace detail
 
 template <typename index_type>
@@ -764,41 +826,33 @@ mpfree_minpres_with_generators_output<index_type> mpfree_minpres_with_generators
     bool use_clearing,
     bool verbose_output) {
   auto raw = detail::compute_mpfree_minpres_raw(input, degree, use_chunk, use_clearing, verbose_output, true);
-  auto row_order = detail::row_order_for_output(raw.min_rep, full_resolution);
-  auto generator_matrix = detail::convert_generator_matrix_to_output<index_type>(
-      raw.kernel_basis, raw.chain_row_grades, raw.chain_row_indices, raw.surviving_rows, row_order, raw.min_rep);
-
-  mpfree_minpres_with_generators_output<index_type> out;
-  out.minimal_presentation = detail::convert_minpres_to_output<index_type>(raw.min_rep, degree, full_resolution);
-  out.generator_matrix = std::move(generator_matrix);
-  return out;
+  return detail::convert_minpres_with_generators_to_output<index_type>(raw, degree, full_resolution);
 }
 
 #if !MULTIPERS_DISABLE_MPFREE_INTERFACE
-template <typename contiguous_slicer_type>
-inline contiguous_f64_complex mpfree_minpres_contiguous_interface(contiguous_slicer_type& input,
-                                                                  int degree,
-                                                                  bool full_resolution,
-                                                                  bool use_chunk,
-                                                                  bool use_clearing,
-                                                                  bool verbose_output) {
-  auto converted_input = detail::convert_contiguous_slicer_to_input<int>(input);
-  auto out =
-      mpfree_minpres_interface<int>(converted_input, degree, full_resolution, use_chunk, use_clearing, verbose_output);
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex mpfree_minpres_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& input,
+    int degree,
+    bool full_resolution,
+    bool use_chunk,
+    bool use_clearing,
+    bool verbose_output) {
+  auto raw =
+      detail::compute_mpfree_minpres_raw_from_slicer(input, degree, use_chunk, use_clearing, verbose_output, false);
+  auto out = detail::convert_minpres_to_output<int>(raw.min_rep, degree, full_resolution);
   return build_contiguous_f64_slicer_from_output<int>(out.filtration_values, out.boundaries, out.dimensions);
 }
 
-template <typename contiguous_slicer_type>
-inline std::pair<contiguous_f64_complex, mpfree_generator_matrix_output<int> >
-mpfree_minpres_with_generators_contiguous_interface(contiguous_slicer_type& input,
+inline std::pair<Gudhi::multi_persistence::Multi_parameter_filtered_complex, mpfree_generator_matrix_output<int> >
+mpfree_minpres_with_generators_contiguous_interface(const Gudhi::multi_persistence::Slicer& input,
                                                     int degree,
                                                     bool full_resolution,
                                                     bool use_chunk,
                                                     bool use_clearing,
                                                     bool verbose_output) {
-  auto converted_input = detail::convert_contiguous_slicer_to_input<int>(input);
-  auto out = mpfree_minpres_with_generators_interface<int>(
-      converted_input, degree, full_resolution, use_chunk, use_clearing, verbose_output);
+  auto raw =
+      detail::compute_mpfree_minpres_raw_from_slicer(input, degree, use_chunk, use_clearing, verbose_output, true);
+  auto out = detail::convert_minpres_with_generators_to_output<int>(raw, degree, full_resolution);
   return std::make_pair(build_contiguous_f64_slicer_from_output<int>(out.minimal_presentation.filtration_values,
                                                                      out.minimal_presentation.boundaries,
                                                                      out.minimal_presentation.dimensions),
@@ -827,20 +881,19 @@ mpfree_minpres_with_generators_interface(const mpfree_interface_input<index_type
 }
 
 #if !MULTIPERS_DISABLE_MPFREE_INTERFACE
-template <typename contiguous_slicer_type>
-inline contiguous_f64_complex mpfree_minpres_contiguous_interface(contiguous_slicer_type&,
-                                                                  int,
-                                                                  bool,
-                                                                  bool,
-                                                                  bool,
-                                                                  bool) {
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex
+mpfree_minpres_contiguous_interface(const Gudhi::multi_persistence::Slicer&, int, bool, bool, bool, bool) {
   throw std::runtime_error(
       "mpfree interface is not available at compile time. Install/checkout mpfree headers and rebuild.");
 }
 
-template <typename contiguous_slicer_type>
-inline std::pair<contiguous_f64_complex, mpfree_generator_matrix_output<int> >
-mpfree_minpres_with_generators_contiguous_interface(contiguous_slicer_type&, int, bool, bool, bool, bool) {
+inline std::pair<Gudhi::multi_persistence::Multi_parameter_filtered_complex, mpfree_generator_matrix_output<int> >
+mpfree_minpres_with_generators_contiguous_interface(const Gudhi::multi_persistence::Slicer&,
+                                                    int,
+                                                    bool,
+                                                    bool,
+                                                    bool,
+                                                    bool) {
   throw std::runtime_error(
       "mpfree interface is not available at compile time. Install/checkout mpfree headers and rebuild.");
 }

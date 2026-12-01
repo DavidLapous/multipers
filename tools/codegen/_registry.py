@@ -8,30 +8,6 @@ VALUE_TYPE_REGISTRY = {
     "float64": ("double", "np.float64", "f64"),
 }
 
-# ID -> C++ enum value
-COLUMN_REGISTRY = {
-    "INTRUSIVE_SET": "multipers::tmp_interface::Available_columns::INTRUSIVE_SET",
-    "SET": "multipers::tmp_interface::Available_columns::SET",
-    "HEAP": "multipers::tmp_interface::Available_columns::HEAP",
-    "UNORDERED_SET": "multipers::tmp_interface::Available_columns::UNORDERED_SET",
-    "CHATTY_COLUMN": "multipers::tmp_interface::Available_columns::CHATTY_COLUMN",
-    "CHATTY_COLUMN_FLIP": "multipers::tmp_interface::Available_columns::CHATTY_COLUMN_FLIP",
-    "CHATTY_COLUMN_ADAPTIVE": "multipers::tmp_interface::Available_columns::CHATTY_COLUMN_ADAPTIVE",
-    "NAIVE_VECTOR": "multipers::tmp_interface::Available_columns::NAIVE_VECTOR",
-    "VECTOR": "multipers::tmp_interface::Available_columns::VECTOR",
-    "PHAT_VECTOR": "multipers::tmp_interface::Available_columns::PHAT_VECTOR",
-    "PHAT_BIT_TREE": "multipers::tmp_interface::Available_columns::PHAT_BIT_TREE",
-    "INTRUSIVE_LIST": "multipers::tmp_interface::Available_columns::INTRUSIVE_LIST",
-    "LIST": "multipers::tmp_interface::Available_columns::LIST",
-}
-
-BACKEND_REGISTRY = (
-    "Matrix",
-    "Graph",
-    "Clement",
-    "GudhiCohomology",
-)
-
 # Container ID -> short name used in generated class names
 FILTRATION_CONTAINER_SHORT_NAMES = {
     "Nested_container": "Dynamic",

@@ -1,6 +1,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 
+#include <optional>
 #include <stdexcept>
 // #include <type_traits>
 #include <vector>
@@ -11,7 +12,6 @@
 #include <set>
 
 #if !MULTIPERS_DISABLE_FUNCTION_DELAUNAY_INTERFACE
-#include "ext_interface/nanobind_registry_helpers.hpp"
 #include "ext_interface/nanobind_registry_runtime.hpp"
 #endif
 
@@ -24,7 +24,6 @@ using F64Matrix = nb::ndarray<nb::numpy, const double, nb::ndim<2>, nb::c_contig
 
 #if !MULTIPERS_DISABLE_FUNCTION_DELAUNAY_INTERFACE
 
-using CanonicalWrapper = multipers::nanobind_helpers::canonical_contiguous_f64_slicer_wrapper;
 using multipers::nanobind_helpers::is_simplextree_object;
 using multipers::nanobind_helpers::visit_simplextree_wrapper;
 
@@ -58,12 +57,13 @@ nb::object function_delaunay_to_slicer_for_target(nb::object target,
                                                   int degree,
                                                   bool multi_chunk,
                                                   bool verbose) {
-  multipers::contiguous_f64_complex complex;
+  (void)multipers::nanobind_helpers::cast_slicer(target);
+  std::optional<Gudhi::multi_persistence::Multi_parameter_filtered_complex> complex;
   {
     nb::gil_scoped_release release;
     complex = multipers::function_delaunay_interface_contiguous_slicer<int>(input, degree, multi_chunk, verbose);
   }
-  return multipers::nanobind_helpers::build_canonical_contiguous_f64_slicer_object_from_complex(target, complex);
+  return multipers::nanobind_helpers::build_slicer_object_from_complex(target, std::move(*complex));
 }
 
 nb::tuple recover_delaunay_indices(const multipers::function_delaunay_support_records& records) {
@@ -189,10 +189,7 @@ NB_MODULE(_function_delaunay_interface, m) {
         throw std::runtime_error("function_delaunay interface is disabled at compile time.");
 #else
         auto input = mpfd::build_input(point_cloud, function_values);
-        return multipers::nanobind_helpers::run_with_canonical_contiguous_f64_slicer_output(
-            slicer, [&](const nb::object& target) {
-              return mpfd::function_delaunay_to_slicer_for_target(target, input, degree, multi_chunk, verbose);
-            });
+        return mpfd::function_delaunay_to_slicer_for_target(slicer, input, degree, multi_chunk, verbose);
 #endif
       },
       "slicer"_a,

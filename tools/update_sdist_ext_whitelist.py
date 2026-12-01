@@ -33,11 +33,21 @@ def _config_only_ext_files(root: Path) -> set[str]:
         "ext/patches/generate_ext_patches.py",
         "ext/patches/function_delaunay_runtime_logs.patch",
         "ext/patches/deg_rips_edge_copy_reducer.patch",
+        "ext/patches/mpfree_features.patch",
         "ext/patches/mpfree_runtime_logs.patch",
         "ext/patches/muphasa_runtime_logs.patch",
         "ext/patches/multi_critical_features.patch",
         "ext/patches/multi_critical_runtime_logs.patch",
         "ext/patches/function_delaunay_supports.patch",
+        # AIDA loads these runtime tables; compiler dependencies do not list them.
+        "ext/AIDA/lists_of_decompositions/transitions_reduced_1.bin",
+        "ext/AIDA/lists_of_decompositions/transitions_reduced_2.bin",
+        "ext/AIDA/lists_of_decompositions/transitions_reduced_3.bin",
+        "ext/AIDA/lists_of_decompositions/transitions_reduced_4.bin",
+        "ext/AIDA/lists_of_decompositions/transitions_reduced_5.bin",
+        "ext/AIDA/lists_of_decompositions/transitions_reduced_6.bin",
+        "ext/AIDA/lists_of_decompositions/transitions_reduced_7.bin",
+        "ext/AIDA/lists_of_decompositions/transitions_reduced_8.bin",
     }
 
     overlay_source_dirs = (
@@ -97,10 +107,20 @@ def _ninja_dry_run_has_pending_work(output: str) -> bool:
     return False
 
 
-def _required_ext_files(root: Path) -> set[str]:
-    build_dir = root / "build"
+def _wheel_build_dir(root: Path) -> Path:
+    # pyproject.toml builds wheels in build/{wheel_tag}; use the one that was built.
+    found = sorted(path.parent for path in (root / "build").glob("*/.ninja_deps"))
+    if len(found) != 1:
+        raise RuntimeError(
+            f"Expected one build/<wheel_tag>/.ninja_deps, found {len(found)}; "
+            "build a wheel first or pass --build-dir"
+        )
+    return found[0]
+
+
+def _required_ext_files(root: Path, build_dir: Path) -> set[str]:
     if not (build_dir / ".ninja_deps").is_file():
-        raise RuntimeError("Missing build/.ninja_deps, run a local build first")
+        raise RuntimeError(f"Missing {build_dir}/.ninja_deps, run a local build first")
 
     try:
         dry_run_output = subprocess.check_output(
@@ -111,7 +131,7 @@ def _required_ext_files(root: Path) -> set[str]:
     except FileNotFoundError as exc:
         raise RuntimeError("Could not find `ninja` on PATH") from exc
     except subprocess.CalledProcessError as exc:
-        raise RuntimeError(f"`ninja -C build -n` failed:\n{exc.output}") from exc
+        raise RuntimeError(f"`ninja -C {build_dir} -n` failed:\n{exc.output}") from exc
     if _ninja_dry_run_has_pending_work(dry_run_output):
         raise RuntimeError(
             "Build tree is not up to date. Run a clean full build before updating "
@@ -127,7 +147,7 @@ def _required_ext_files(root: Path) -> set[str]:
     except FileNotFoundError as exc:
         raise RuntimeError("Could not find `ninja` on PATH") from exc
     except subprocess.CalledProcessError as exc:
-        raise RuntimeError(f"`ninja -C build -t deps` failed:\n{exc.output}") from exc
+        raise RuntimeError(f"`ninja -C {build_dir} -t deps` failed:\n{exc.output}") from exc
 
     ext_root = (root / "ext").resolve()
     required: set[str] = set()
@@ -177,7 +197,7 @@ def _generated_block(
 ) -> str:
     lines = [
         BEGIN_MARKER,
-        "  # Generated from `ninja -C build -t deps` plus config-only ext checks; update with",
+        "  # Generated from `ninja -C build/<wheel_tag> -t deps` plus config-only ext checks; update with",
         "  # `python tools/update_sdist_ext_whitelist.py --write`.",
     ]
     for path in sorted(required_ext_files):
@@ -213,11 +233,18 @@ def main() -> int:
         action="store_true",
         help="rewrite pyproject.toml; without this flag the script only checks",
     )
+    parser.add_argument(
+        "--build-dir",
+        type=Path,
+        default=None,
+        help="Ninja build tree to read (default: the single build/<wheel_tag>)",
+    )
     args = parser.parse_args()
 
     root = _repo_root()
     pyproject_path = root / "pyproject.toml"
-    required_ext_files = _required_ext_files(root)
+    build_dir = _wheel_build_dir(root) if args.build_dir is None else args.build_dir.resolve()
+    required_ext_files = _required_ext_files(root, build_dir)
     vendored_license_files = _vendored_license_files(root, required_ext_files)
     generated_block = _generated_block(required_ext_files, vendored_license_files)
 

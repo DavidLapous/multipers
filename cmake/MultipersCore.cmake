@@ -29,40 +29,23 @@ multipers_add_core_object_library(
   "${CMAKE_SOURCE_DIR}/tools/core/filtrations_core.cc"
 )
 multipers_add_core_object_library(
-  multipers_core_simplextree_obj
-  "${CMAKE_SOURCE_DIR}/tools/core/simplextree_core.cc"
-  multipers_core_filtrations_obj
-)
-target_include_directories(multipers_core_simplextree_obj PRIVATE ${MULTIPERS_NANOBIND_INCLUDE_DIR} ${Python_INCLUDE_DIRS})
-target_link_libraries(multipers_core_simplextree_obj PRIVATE nanobind-static)
-if(NOT MSVC)
-  # -fvisibility=hidden matches nanobind's own NB_NAMESPACE hidden-visibility
-  # attribute (GCC/Clang only) and silences the resulting -Wattributes.
-  # MSVC has no equivalent flag or warning here
-  target_compile_options(multipers_core_simplextree_obj PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden)
-endif()
-multipers_add_core_object_library(
-  multipers_core_slicer_obj1
-  "${CMAKE_SOURCE_DIR}/tools/core/slicer_core1.cc"
-  multipers_core_filtrations_obj
-)
-multipers_add_core_object_library(
-  multipers_core_slicer_obj2
-  "${CMAKE_SOURCE_DIR}/tools/core/slicer_core2.cc"
-  multipers_core_filtrations_obj
-)
-multipers_add_core_object_library(
-  multipers_core_slicer_obj3
-  "${CMAKE_SOURCE_DIR}/tools/core/slicer_core3.cc"
-  multipers_core_filtrations_obj
-)
-multipers_add_core_object_library(
   multipers_core_hera_obj
   "${CMAKE_SOURCE_DIR}/tools/core/hera_monte_carlo_core.cc"
 )
 multipers_add_core_object_library(
   multipers_core_graph_mph0_obj
   "${CMAKE_SOURCE_DIR}/multipers/graph_mph0/graph_mph0.cpp"
+)
+
+# The one runtime backend resolver: typed GUDHI Matrix/cohomology factories plus the Graph provider.
+multipers_add_core_object_library(
+  multipers_core_persistence_provider_obj
+  "${CMAKE_SOURCE_DIR}/multipers/gudhi/Persistence_provider_interface.cpp"
+)
+
+multipers_add_core_object_library(
+  multipers_core_graph_persistence_backend_obj
+  "${CMAKE_SOURCE_DIR}/multipers/graph_mph0/graph_persistence_backend.cpp"
 )
 
 target_link_libraries(multipers_core_hera_obj PRIVATE multipers::backend_hera multipers::openmp)
@@ -93,12 +76,10 @@ add_library(
   SHARED
   $<TARGET_OBJECTS:multipers_core_backend_log_policy_obj>
   $<TARGET_OBJECTS:multipers_core_filtrations_obj>
-  $<TARGET_OBJECTS:multipers_core_simplextree_obj>
-  $<TARGET_OBJECTS:multipers_core_slicer_obj1>
-  $<TARGET_OBJECTS:multipers_core_slicer_obj2>
-  $<TARGET_OBJECTS:multipers_core_slicer_obj3>
   $<TARGET_OBJECTS:multipers_core_hera_obj>
   $<TARGET_OBJECTS:multipers_core_graph_mph0_obj>
+  $<TARGET_OBJECTS:multipers_core_graph_persistence_backend_obj>
+  $<TARGET_OBJECTS:multipers_core_persistence_provider_obj>
 )
 add_dependencies(multipers_core_shared multipers_codegen)
 target_link_libraries(
@@ -110,8 +91,6 @@ target_link_libraries(
     multipers::backend_hera
     multipers::tbb
     multipers::openmp
-    Python::Module
-    nanobind-static
 )
 set_target_properties(multipers_core_shared PROPERTIES OUTPUT_NAME "multipers_core")
 set_target_properties(
@@ -120,10 +99,6 @@ set_target_properties(
     LIBRARY_OUTPUT_DIRECTORY "${MULTIPERS_COMPILED_MODULES_DIR}"
     RUNTIME_OUTPUT_DIRECTORY "${MULTIPERS_COMPILED_MODULES_DIR}"
 )
-if(APPLE)
-  # belt and braces if Python::Module doesn't add it on the CMake version
-  target_link_options(multipers_core_shared PRIVATE "LINKER:-undefined,dynamic_lookup")
-endif()
 if(WIN32)
   set_target_properties(multipers_core_shared PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 endif()

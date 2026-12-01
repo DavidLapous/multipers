@@ -19,8 +19,6 @@ using namespace nb::literals;
 
 namespace mpmi {
 
-using CanonicalWrapper = multipers::nanobind_helpers::canonical_contiguous_f64_slicer_wrapper;
-
 nb::object minimal_presentation_for_target(nb::object target,
                                            int degree,
                                            bool full_resolution,
@@ -28,20 +26,20 @@ nb::object minimal_presentation_for_target(nb::object target,
                                            bool use_chunk,
                                            bool verbose,
                                            bool keep_generators) {
-  auto& input_wrapper = nb::cast<CanonicalWrapper&>(target);
+  const auto& input = *multipers::nanobind_helpers::cast_slicer(target);
   return multipers::nanobind_helpers::build_minpres_slicer_output_for_target(
       target,
-      input_wrapper,
+      input,
       degree,
       keep_generators,
       "mpfree",
       [&] {
         return multipers::mpfree_minpres_contiguous_interface(
-            input_wrapper.get_slicer(), degree, full_resolution, use_chunk, use_clearing, verbose);
+            input, degree, full_resolution, use_chunk, use_clearing, verbose);
       },
       [&] {
         return multipers::mpfree_minpres_with_generators_contiguous_interface(
-            input_wrapper.get_slicer(), degree, full_resolution, use_chunk, use_clearing, verbose);
+            input, degree, full_resolution, use_chunk, use_clearing, verbose);
       });
 }
 
@@ -81,11 +79,8 @@ NB_MODULE(_mpfree_interface, m) {
         if (!multipers::mpfree_interface_available()) {
           throw std::runtime_error("mpfree interface is not available.");
         }
-        return multipers::nanobind_helpers::run_with_canonical_contiguous_f64_slicer_output(
-            slicer, [&](const nb::object& target) {
-              return mpmi::minimal_presentation_for_target(
-                  target, degree, full_resolution, use_clearing, use_chunk, verbose, keep_generators);
-            });
+        return mpmi::minimal_presentation_for_target(
+            slicer, degree, full_resolution, use_clearing, use_chunk, verbose, keep_generators);
 #endif
       },
       "slicer"_a,

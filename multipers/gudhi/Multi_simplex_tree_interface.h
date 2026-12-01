@@ -37,6 +37,7 @@
 #include <gudhi/Multi_persistence/Line.h>
 #include <gudhi/Multi_persistence/complex_helpers.h>
 #include <gudhi/Multi_parameter_filtration_value.h>
+#include <gudhi/Multi_filtration/multi_filtration_products.h>
 #include <gudhi/euler_signed_measure.h>
 
 #include "interface_helpers.h"
@@ -69,6 +70,9 @@ class Multi_simplex_tree_interface : public Simplex_tree_multi<MultiFiltrationVa
   using Tensor1D = nanobind::ndarray<const U, nanobind::ndim<1>, nanobind::any_contig>;
   template <typename U>
   using Tensor2D = nanobind::ndarray<const U, nanobind::ndim<2>>;
+  // nanobind copies non-C-contiguous inputs (Fortran order, negative or other strides) into this layout.
+  template <typename U>
+  using Tensor2D_c = nanobind::ndarray<const U, nanobind::ndim<2>, nanobind::c_contig>;
   template <typename U>
   using Tensor3D = nanobind::ndarray<const U, nanobind::ndim<3>>;
 
@@ -116,33 +120,62 @@ class Multi_simplex_tree_interface : public Simplex_tree_multi<MultiFiltrationVa
     filtrationGrid_ = other.get_filtration_grid();
   }
 
-  template <class OtherMultiFiltrationValue, class PersistenceAlgorithm>
-  void copy_from(const Slicer<OtherMultiFiltrationValue, PersistenceAlgorithm>& other,
-                 int maxDim = -1,
-                 int numParam = -1) {
-    filtrationGrid_ = nanobind::none();
+  // The runtime Slicer owns one packed chain. Precondition: its retained max_dim prefix is already simplicial; the
+  // conversion only checks what its traversal needs (see build_simplex_tree_from_complex).
+  void copy_from(const Slicer& other, int maxDim = -1, int numParam = -1) {
     Base st;
     {
       nanobind::gil_scoped_release release;
-      Base::clear();
-      st = build_simplex_tree_from_complex<Options>(other.get_filtered_complex(), maxDim, numParam);
+      const auto& cpx = other.get_filtered_complex();
+      if (!cpx.is_ordered_by_dimension()) {
+        // Documented contract: the scanned prefix retained by max_dim is in nondecreasing dimension order.
+        const auto dims = cpx.get_dimensions();
+        for (std::size_t i = 1; i < dims.size() && (maxDim < 0 || dims[i - 1] <= maxDim); ++i)
+          if (dims[i] < dims[i - 1])
+            throw std::invalid_argument("Input slicer is not simplicial: dimensions are not sorted.");
+      }
+      st = build_simplex_tree_from_complex<Options>(cpx, maxDim, numParam);
     }
+    filtrationGrid_ = nanobind::none();
     *this = std::move(st);
   }
 
-  Multi_simplex_tree_interface& from_std(nanobind::ndarray<const char, nanobind::ndim<1>, nanobind::numpy> state,
+  Multi_simplex_tree_interface& from_std(nanobind::object state,
                                          int dimension,
                                          int num_parameters,
                                          nanobind::object default_values) {
-    if (state.size() != 0) {
+    // Contiguous snapshot: a strided view must not be read as data()/size() bytes.
+    auto buffer = detail::_byte_snapshot(state);
+    if (!buffer) throw std::invalid_argument("GUDHI simplex tree state must be a 1D int8/uint8 array or bytes.");
+    if (!buffer->empty()) {
       Filtration_value fil = detail::_cast_to_filtration_value<Filtration_value>(default_values, num_parameters);
       {
         nanobind::gil_scoped_release release;
-        char const* buffer_start = state.data();
         Gudhi::Simplex_tree_interface st;
-        st.deserialize(buffer_start, state.size());
+        st.deserialize(buffer->data(), buffer->size());
         *this = Gudhi::multi_persistence::make_multi_dimensional<Options>(st, fil, dimension);
       }
+    }
+    return *this;
+  }
+
+  // Pre-#68 public API: truncate or zero-extend every generator, then set the parameter count.
+  Multi_simplex_tree_interface& set_num_parameters_and_resize(int numParam) {
+    if (numParam < 0) throw std::invalid_argument("Number of parameters cannot be negative.");
+    {
+      nanobind::gil_scoped_release release;
+      for (auto sh : Base::complex_simplex_range()) {
+        auto& f = Base::get_filtration_value(sh);
+        if (f.num_parameters() == static_cast<std::size_t>(numParam)) continue;
+        std::vector<value_type> values(static_cast<std::size_t>(numParam) * f.num_generators());
+        std::size_t i = 0;
+        for (std::size_t g = 0; g < f.num_generators(); ++g)
+          for (std::size_t p = 0; p < static_cast<std::size_t>(numParam); ++p, ++i)
+            if (p < f.num_parameters()) values[i] = f(g, p);
+        f = Filtration_value(values.begin(), values.end(), numParam);
+      }
+      Base::set_num_parameters(numParam);
+      Base::clear_filtration();
     }
     return *this;
   }
@@ -187,9 +220,11 @@ class Multi_simplex_tree_interface : public Simplex_tree_multi<MultiFiltrationVa
   }
 
   Multi_simplex_tree_interface& insert_batch(Tensor1D<Vertex_handle> vertices,
-                                             Tensor2D<Vertex_handle> vertex_array,
+                                             Tensor2D_c<Vertex_handle> vertex_array,
                                              nanobind::object filtrationValues) {
     auto v_view = vertex_array.view();
+    // A (0, n) batch holds no vertex rows, hence no simplex.
+    if (v_view.shape(0) == 0) return *this;
     const std::size_t dim = v_view.shape(0) - 1;
     const std::size_t numSimplices = v_view.shape(1);
 
@@ -251,20 +286,42 @@ class Multi_simplex_tree_interface : public Simplex_tree_multi<MultiFiltrationVa
                                                 bool viewIfPossible = true,
                                                 bool raw = false) {
     Simplex_handle sh = Base::find(Numpy_span(simplex));
+    // KeyError, as before #68 (`st[simplex]` on a missing simplex).
     if (sh == Base::null_simplex())
-      throw std::invalid_argument("Cannot return the filtration value of a simplex that is not in the complex");
+      throw nanobind::key_error("Simplex not found: cannot return the filtration value of a simplex that is not in "
+                                "the complex.");
     auto& f = Base::get_filtration_value(sh);
 
-    if (raw)
-      return detail::_get_raw_filtration_data(
-          viewIfPossible ? nanobind::find(this) : nanobind::handle(), f, !viewIfPossible);
+    // Multi-critical (and Degree-Rips) rows live in a per-simplex buffer that reassignment or removal reallocates;
+    // a NumPy view kept alive by the tree would dangle, so these rows are always returned as owned copies.
+    constexpr bool canView =
+        MultiFiltrationValue::ensures_1_criticality() && !detail::_is_degree_rips<MultiFiltrationValue>();
+    const bool view = canView && viewIfPossible;
+    if (raw) return detail::_get_raw_filtration_data(view ? nanobind::find(this) : nanobind::handle(), f, !view);
 
-    // view not possible for Degree_rips_bifiltration
-    if constexpr (!detail::_is_degree_rips<MultiFiltrationValue>()) {
-      if (viewIfPossible) return detail::_get_raw_filtration_data(nanobind::find(this), f, false);
-    }
+    if (view) return detail::_get_raw_filtration_data(nanobind::find(this), f, false);
     return nanobind::cast(detail::_get_filtration_array(f));
   }
+
+  // Pre-#68 public key API (get_key, set_key, set_keys_to_enumerate) and simplex_dimension.
+  int get_simplex_key(nanobind::object simplex) const { return Base::key(_get_existing_handle(simplex)); }
+
+  Multi_simplex_tree_interface& set_simplex_key(nanobind::object simplex, int key) {
+    Base::assign_key(_get_existing_handle(simplex), key);
+    return *this;
+  }
+
+  // Keys enumerate the simplices in filtration order.
+  Multi_simplex_tree_interface& set_keys_to_enumerate() {
+    {
+      nanobind::gil_scoped_release release;
+      int count = 0;
+      for (auto sh : Base::filtration_simplex_range()) Base::assign_key(sh, count++);
+    }
+    return *this;
+  }
+
+  int get_simplex_dimension(nanobind::object simplex) const { return Base::dimension(_get_existing_handle(simplex)); }
 
   Multi_simplex_tree_interface& assign_simplex_filtration(Tensor1D<Vertex_handle> vertices,
                                                           nanobind::object filtrationValue) {
@@ -361,6 +418,7 @@ class Multi_simplex_tree_interface : public Simplex_tree_multi<MultiFiltrationVa
   nanobind::tuple get_filtration_values(Tensor1D<int> degrees) const {
     // assumes degrees has no duplicates and is sorted
     auto view = degrees.view();
+    if (view.shape(0) == 0) return nanobind::tuple();  // no degree selected: nothing to read
     std::vector<std::vector<value_type>> values;
     std::size_t numParam = Base::num_parameters();
     {
@@ -508,6 +566,11 @@ class Multi_simplex_tree_interface : public Simplex_tree_multi<MultiFiltrationVa
       throw std::invalid_argument(
           "Distance matrix has to be a squared 2-dimensional matrix with entries for at least all vertices in the "
           "simplex tree.");
+    // Vertex handles index the matrix directly (GUDHI only checks this in debug builds).
+    for (auto v : Base::complex_vertex_range())
+      if (v < 0 || static_cast<std::size_t>(v) >= distanceMatrix.shape(0) ||
+          static_cast<std::size_t>(v) >= distanceMatrix.shape(1))
+        throw std::invalid_argument("Distance matrix does not have an entry for every vertex handle.");
     {
       nanobind::gil_scoped_release release;
       Gudhi::multi_persistence::fill_axis_with_distance_matrix(
@@ -642,18 +705,18 @@ class Multi_simplex_tree_interface : public Simplex_tree_multi<MultiFiltrationVa
     return out;
   }
 
-  template <typename I, typename U>
+  template <typename T, typename I>
   nanobind::tuple compute_euler_signed_measure(const std::vector<I>& grid_shape, bool zero_pad, bool verbose) {
     if constexpr (MultiFiltrationValue::ensures_1_criticality()) {
-      Signed_measure<I, U> sm;
+      Signed_measure<I, T> sm;
       {
         nanobind::gil_scoped_release release;
-        sm = get_euler_signed_measure<I, U>(*this, grid_shape, zero_pad, true, verbose);
+        sm = get_euler_signed_measure<T, I>(*this, grid_shape, zero_pad, true, verbose);
       }
-      return nanobind::make_tuple(
-          _wrap_as_numpy_array(
-              std::move(sm.coordinates), sm.coordinates.size() / sm.numberOfParameters, sm.numberOfParameters),
-          _wrap_as_numpy_array(std::move(sm.values), sm.values.size()));
+      // Rows come from the values and the width from the grid: an empty measure is (0, num_parameters).
+      const std::size_t rows = sm.values.size();
+      return nanobind::make_tuple(_wrap_as_numpy_array(std::move(sm.coordinates), rows, grid_shape.size()),
+                                  _wrap_as_numpy_array(std::move(sm.values), rows));
     } else {
       throw std::runtime_error("Unsupported SimplexTreeMulti type.");
     }
@@ -669,6 +732,24 @@ class Multi_simplex_tree_interface : public Simplex_tree_multi<MultiFiltrationVa
       Line<U> line = Line<U>(baseView.begin(), baseView.end(), dirView.begin(), dirView.end());
       auto st = make_one_dimensional<Gudhi::Simplex_tree_options_for_python>(*this, line, dimension);
       // serialize to be able to transfer it to a python simplex tree imported from gudhi and not multipers
+      buffer.resize(st.get_serialization_size());
+      st.serialize(buffer.data(), buffer.size());
+    }
+    return _wrap_as_numpy_array(std::move(buffer), buffer.size());
+  }
+
+  // Pre-#68 public API (SimplexTreeMulti.linear_projections): serialized one-parameter GUDHI tree whose values are
+  // the (min over generators) scalar product with the linear form, computed in double precision.
+  auto project_on_linear_form_to_std(Tensor1D<double> linearForm) const {
+    std::vector<char> buffer;
+    {
+      nanobind::gil_scoped_release release;
+      Numpy_span formView(linearForm);
+      std::vector<double> form(formView.begin(), formView.end());
+      Simplex_tree_std st(*this, [&form](const Filtration_value& f) -> double {
+        return Gudhi::multi_filtration::compute_linear_projection<double>(f, form);
+      });
+      st.set_num_parameters(1);
       buffer.resize(st.get_serialization_size());
       st.serialize(buffer.data(), buffer.size());
     }
@@ -692,15 +773,24 @@ class Multi_simplex_tree_interface : public Simplex_tree_multi<MultiFiltrationVa
     if (nanobind::len(state) != 2)
       throw std::invalid_argument("Given state to deserialize is not compatible with current multipers version.");
 
-    nanobind::ndarray<const char, nanobind::ndim<1>, nanobind::numpy> data;
-    if (!nanobind::try_cast<nanobind::ndarray<const char, nanobind::ndim<1>, nanobind::numpy>>(state[1], data, false))
+    // Current layout is (grid, bytes); pickles written before #68 store (uint8 bytes, grid).
+    std::size_t gridIndex = 0;
+    auto buffer = detail::_byte_snapshot(state[1]);
+    if (!buffer) {
+      buffer = detail::_byte_snapshot(state[0]);
+      gridIndex = 1;
+    }
+    if (!buffer)
       throw std::invalid_argument("Given state to deserialize is not compatible with current multipers version.");
-    {
+    // Deserialize into a fresh tree (GUDHI requires an empty target) and validate the grid before publishing.
+    Base st;
+    if (!buffer->empty()) {
       nanobind::gil_scoped_release release;
       // also checks version
-      Base::deserialize(data.data(), data.size());
+      st.deserialize(buffer->data(), buffer->size());
     }
-    set_filtration_grid(state[0]);
+    set_filtration_grid(state[gridIndex]);
+    *this = std::move(st);
   }
 
  private:
@@ -757,10 +847,19 @@ class Multi_simplex_tree_interface : public Simplex_tree_multi<MultiFiltrationVa
     }
   }
 
+  Simplex_handle _get_existing_handle(nanobind::object simplex) const {
+    auto sh = _get_handle_from_vertices(simplex);
+    if (sh == Base::null_simplex()) throw nanobind::key_error("Simplex not found in the complex.");
+    return sh;
+  }
+
   Simplex_handle _get_handle_from_vertices(nanobind::object simplex) const {
     auto cast_as_iterable = [&, this]() -> Simplex_handle {
+      // PyObject_GetIter, PyIter_Next and the element casts need the GIL: materialize first, then release it.
+      Simplex vertices;
+      for (Vertex_handle v : detail::as_cpp_range<Vertex_handle>(simplex)) vertices.push_back(v);
       nanobind::gil_scoped_release release;
-      return Base::find(detail::as_cpp_range<Vertex_handle>(simplex));
+      return Base::find(vertices);
     };
     auto cast_first_as_tensor_then_as_iterable = [&, this]<typename U>() -> Simplex_handle {
       if (Tensor1D<U> val; nanobind::try_cast<Tensor1D<U>>(simplex, val, false)) {

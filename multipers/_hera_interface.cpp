@@ -9,7 +9,6 @@
 #include <cstddef>
 #include <limits>
 #include <stdexcept>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -55,28 +54,23 @@ inline distance_matrix_t distance_matrix_to_numpy(std::vector<double>&& values, 
   return distance_matrix_t(array);
 }
 
-inline void copy_row_to_batch_row(
-    std::vector<double>& flat,
-    const std::vector<double>& row,
-    std::size_t target_row,
-    std::size_t num_lines) {
+inline void copy_row_to_batch_row(std::vector<double>& flat,
+                                  const std::vector<double>& row,
+                                  std::size_t target_row,
+                                  std::size_t num_lines) {
   if (row.size() != num_lines) {
     throw std::runtime_error("Native Monte Carlo row returned the wrong number of line distances.");
   }
   std::copy(row.data(), row.data() + num_lines, flat.data() + target_row * num_lines);
 }
 
-inline bool prefer_line_parallel_pairs(
-    std::size_t num_pairs,
-    std::size_t num_lines,
-    std::size_t max_concurrency) {
+inline bool prefer_line_parallel_pairs(std::size_t num_pairs, std::size_t num_lines, std::size_t max_concurrency) {
   if (num_pairs <= 1) return true;
   if (num_lines >= 64) return num_pairs <= 2 * std::max<std::size_t>(max_concurrency, 1);
   return num_pairs <= std::max<std::size_t>(max_concurrency / 2, 1);
 }
 
 struct monte_carlo_slicer_metadata {
-  bool is_kcritical = false;
   bool is_squeezed = false;
   std::size_t num_parameters = 0;
 };
@@ -118,9 +112,8 @@ std::vector<double> bottleneck_distances_from_native_batches(const std::vector<d
     const int max_concurrency = n_jobs <= 0 ? tbb::task_arena::automatic : n_jobs;
     tbb::task_arena arena(max_concurrency);
     arena.execute([&] {
-      tbb::parallel_for(size_t(0), a.size(), [&](size_t i) {
-        out[i] = multipers::hera_bottleneck_distance(a[i], b[i], delta);
-      });
+      tbb::parallel_for(
+          size_t(0), a.size(), [&](size_t i) { out[i] = multipers::hera_bottleneck_distance(a[i], b[i], delta); });
     });
 #else
     static_cast<void>(n_jobs);
@@ -132,9 +125,7 @@ std::vector<double> bottleneck_distances_from_native_batches(const std::vector<d
   return out;
 }
 
-inline multipers::hera_wasserstein_params make_wasserstein_params(double order,
-                                                                  double internal_p,
-                                                                  double delta) {
+inline multipers::hera_wasserstein_params make_wasserstein_params(double order, double internal_p, double delta) {
   if (!std::isfinite(order) || order < 1.0) {
     throw std::runtime_error("Hera Wasserstein distance expects finite order >= 1.");
   }
@@ -159,9 +150,8 @@ std::vector<double> wasserstein_distances_from_native_batches(const std::vector<
     const int max_concurrency = n_jobs <= 0 ? tbb::task_arena::automatic : n_jobs;
     tbb::task_arena arena(max_concurrency);
     arena.execute([&] {
-      tbb::parallel_for(size_t(0), a.size(), [&](size_t i) {
-        out[i] = multipers::hera_wasserstein_distance(a[i], b[i], params);
-      });
+      tbb::parallel_for(
+          size_t(0), a.size(), [&](size_t i) { out[i] = multipers::hera_wasserstein_distance(a[i], b[i], params); });
     });
 #else
     static_cast<void>(n_jobs);
@@ -173,48 +163,31 @@ std::vector<double> wasserstein_distances_from_native_batches(const std::vector<
   return out;
 }
 
-template <bool IsKcritical>
-using native_f64_slicer_t = std::conditional_t<IsKcritical, multipers::kcontiguous_f64_slicer, multipers::contiguous_f64_slicer>;
-
-template <bool IsKcritical, typename Func>
-decltype(auto) with_native_f64_slicer(const nb::handle& input, Func&& func) {
-  using NativeSlicer = native_f64_slicer_t<IsKcritical>;
-  return multipers::nanobind_helpers::visit_const_slicer_wrapper(
-      input, [&]<typename Desc>(const typename Desc::interface& wrapper) -> decltype(auto) {
-        // Monte Carlo fast path always runs on non-vine float64 matrix slicers.
-        if constexpr (std::is_same_v<typename Desc::concrete, NativeSlicer>) {
-          return std::forward<Func>(func)(wrapper.get_slicer());
-        } else {
-          NativeSlicer copy(wrapper.get_slicer());
-          return std::forward<Func>(func)(copy);
-        }
-      });
-}
 #endif
 
 multipers::hera_module_presentation_input<int> module_input_from_slicer(nb::object slicer) {
 #if !MULTIPERS_DISABLE_HERA_INTERFACE
-  if (!multipers::nanobind_helpers::is_slicer_object(slicer)) {
+  if (!multipers::nanobind_helpers::is_slicer_instance(slicer)) {
     throw std::runtime_error("Input has to be a slicer.");
   }
-  return multipers::nanobind_helpers::visit_const_slicer_wrapper(
-      slicer, [&]<typename Desc>(const typename Desc::interface& wrapper) {
-        if (wrapper.get_slicer().get_number_of_parameters() != 2) {
-          throw std::runtime_error("Matching distance only supports 2-parameter slicers.");
-        }
-        if constexpr (Desc::is_kcritical) {
-          throw std::runtime_error("Matching distance expects 1-critical minimal-presentation slicers.");
-        }
+  const auto descriptor = multipers::nanobind_helpers::slicer_descriptor(slicer);
+  return multipers::nanobind_helpers::visit_const_slicer(slicer, [&](const Gudhi::multi_persistence::Slicer& native) {
+    if (native.get_number_of_parameters() != 2) {
+      throw std::runtime_error("Matching distance only supports 2-parameter slicers.");
+    }
+    if (descriptor.is_kcritical) {
+      throw std::runtime_error("Matching distance expects 1-critical minimal-presentation slicers.");
+    }
 
-        auto block = multipers::nanobind_helpers::extract_bifiltration_minpres_degree_block(
-            wrapper, wrapper.get_min_pres_degree());
+    auto block = multipers::nanobind_helpers::extract_bifiltration_minpres_degree_block(
+        native, nb::cast<int>(slicer.attr("minpres_degree")));
 
-        multipers::hera_module_presentation_input<int> out;
-        out.generator_grades = std::move(block.row_grades);
-        out.relation_grades = std::move(block.relation_grades);
-        out.relation_components = multipers::nanobind_helpers::localize_degree_block_relation_boundaries(block);
-        return out;
-      });
+    multipers::hera_module_presentation_input<int> out;
+    out.generator_grades = std::move(block.row_grades);
+    out.relation_grades = std::move(block.relation_grades);
+    out.relation_components = multipers::nanobind_helpers::localize_degree_block_relation_boundaries(block);
+    return out;
+  });
 #else
   static_cast<void>(slicer);
   throw_hera_unavailable();
@@ -224,14 +197,12 @@ multipers::hera_module_presentation_input<int> module_input_from_slicer(nb::obje
 #if !MULTIPERS_DISABLE_HERA_INTERFACE
 
 inline monte_carlo_slicer_metadata metadata_from_slicer(nb::handle input) {
-  return multipers::nanobind_helpers::visit_const_slicer_wrapper(
-      input, [&]<typename Desc>(const typename Desc::interface& wrapper) {
-        monte_carlo_slicer_metadata out;
-        out.is_kcritical = Desc::is_kcritical;
-        out.is_squeezed = multipers::nanobind_helpers::has_nonempty_filtration_grid(wrapper.get_filtration_grid());
-        out.num_parameters = static_cast<std::size_t>(wrapper.get_number_of_parameters());
-        return out;
-      });
+  return multipers::nanobind_helpers::visit_const_slicer(input, [&](const Gudhi::multi_persistence::Slicer& native) {
+    monte_carlo_slicer_metadata out;
+    out.is_squeezed = multipers::nanobind_helpers::has_nonempty_filtration_grid(input.attr("filtration_grid"));
+    out.num_parameters = native.get_number_of_parameters();
+    return out;
+  });
 }
 
 inline void validate_monte_carlo_native_inputs(
@@ -241,8 +212,8 @@ inline void validate_monte_carlo_native_inputs(
     const nb::ndarray<nb::numpy, const double, nb::ndim<2>, nb::c_contig>& directions,
     int degree,
     double delta) {
-  if (!multipers::nanobind_helpers::is_slicer_object(left) ||
-      !multipers::nanobind_helpers::is_slicer_object(right)) {
+  if (!multipers::nanobind_helpers::is_slicer_instance(left) ||
+      !multipers::nanobind_helpers::is_slicer_instance(right)) {
     throw std::runtime_error("Input has to be a slicer.");
   }
   if (degree < 0) {
@@ -269,41 +240,6 @@ std::vector<double> compute_line_distance_row_no_gil(Func&& func) {
   return values;
 }
 
-template <bool LeftKcritical, bool RightKcritical, typename Func>
-std::vector<double> dispatch_slicer_pair_types(
-    nb::handle left,
-    nb::handle right,
-    Func&& func) {
-  using LeftSlicer = native_f64_slicer_t<LeftKcritical>;
-  using RightSlicer = native_f64_slicer_t<RightKcritical>;
-
-  return with_native_f64_slicer<LeftKcritical>(left, [&](const LeftSlicer& left_native) -> std::vector<double> {
-    return with_native_f64_slicer<RightKcritical>(
-        right, [&](const RightSlicer& right_native) -> std::vector<double> {
-          return func(left_native, right_native);
-        });
-  });
-}
-
-template <typename Func>
-std::vector<double> dispatch_slicer_pair(
-    nb::handle left,
-    nb::handle right,
-    const monte_carlo_slicer_metadata& left_meta,
-    const monte_carlo_slicer_metadata& right_meta,
-    Func&& func) {
-  if (left_meta.is_kcritical) {
-    if (right_meta.is_kcritical) {
-      return dispatch_slicer_pair_types<true, true>(left, right, std::forward<Func>(func));
-    }
-    return dispatch_slicer_pair_types<true, false>(left, right, std::forward<Func>(func));
-  }
-  if (right_meta.is_kcritical) {
-    return dispatch_slicer_pair_types<false, true>(left, right, std::forward<Func>(func));
-  }
-  return dispatch_slicer_pair_types<false, false>(left, right, std::forward<Func>(func));
-}
-
 template <typename Func>
 std::vector<double> dispatch_validated_slicer_pair(
     nb::handle left,
@@ -326,9 +262,12 @@ std::vector<double> dispatch_validated_slicer_pair(
     throw std::runtime_error("Basepoints and directions must match the slicer parameter dimension.");
   }
 
-  return dispatch_slicer_pair(
-      left, right, left_meta, right_meta, [&](const auto& left_native, const auto& right_native) -> std::vector<double> {
-        return std::forward<Func>(func)(left_native, right_native);
+  return multipers::nanobind_helpers::visit_const_slicer(
+      left, [&](const Gudhi::multi_persistence::Slicer& left_native) {
+        return multipers::nanobind_helpers::visit_const_slicer(
+            right, [&](const Gudhi::multi_persistence::Slicer& right_native) {
+              return std::forward<Func>(func)(left_native, right_native);
+            });
       });
 }
 
@@ -343,16 +282,17 @@ inline std::vector<double> monte_carlo_bottleneck_distances_on_lines(
   return dispatch_validated_slicer_pair(
       left, right, basepoints, directions, degree, delta, [&](const auto& left_native, const auto& right_native) {
         return compute_line_distance_row_no_gil([&] {
-          return multipers::core::monte_carlo_bottleneck_distances_on_lines(left_native,
-                                                                            right_native,
-                                                                            basepoints.data(),
-                                                                            directions.data(),
-                                                                            static_cast<std::size_t>(basepoints.shape(0)),
-                                                                            static_cast<std::size_t>(basepoints.shape(1)),
-                                                                            degree,
-                                                                            delta,
-                                                                            true,
-                                                                            parallel_lines);
+          return multipers::core::monte_carlo_bottleneck_distances_on_lines(
+              left_native,
+              right_native,
+              basepoints.data(),
+              directions.data(),
+              static_cast<std::size_t>(basepoints.shape(0)),
+              static_cast<std::size_t>(basepoints.shape(1)),
+              degree,
+              delta,
+              true,
+              parallel_lines);
         });
       });
 }
@@ -371,18 +311,19 @@ inline std::vector<double> monte_carlo_wasserstein_distances_on_lines(
   return dispatch_validated_slicer_pair(
       left, right, basepoints, directions, degree, delta, [&](const auto& left_native, const auto& right_native) {
         return compute_line_distance_row_no_gil([&] {
-          return multipers::core::monte_carlo_wasserstein_distances_on_lines(left_native,
-                                                                             right_native,
-                                                                             basepoints.data(),
-                                                                             directions.data(),
-                                                                             static_cast<std::size_t>(basepoints.shape(0)),
-                                                                             static_cast<std::size_t>(basepoints.shape(1)),
-                                                                             degree,
-                                                                             params.wasserstein_power,
-                                                                             params.internal_p,
-                                                                             params.delta,
-                                                                              true,
-                                                                              parallel_lines);
+          return multipers::core::monte_carlo_wasserstein_distances_on_lines(
+              left_native,
+              right_native,
+              basepoints.data(),
+              directions.data(),
+              static_cast<std::size_t>(basepoints.shape(0)),
+              static_cast<std::size_t>(basepoints.shape(1)),
+              degree,
+              params.wasserstein_power,
+              params.internal_p,
+              params.delta,
+              true,
+              parallel_lines);
         });
       });
 }
@@ -455,9 +396,11 @@ inline distance_matrix_t monte_carlo_bottleneck_distance_matrix(
     int degree,
     double delta,
     int n_jobs) {
-  return compute_line_distance_matrix(lefts, rights, basepoints, n_jobs, [&](nb::handle left, nb::handle right, bool parallel_lines) {
-    return monte_carlo_bottleneck_distances_on_lines(left, right, basepoints, directions, degree, delta, parallel_lines);
-  });
+  return compute_line_distance_matrix(
+      lefts, rights, basepoints, n_jobs, [&](nb::handle left, nb::handle right, bool parallel_lines) {
+        return monte_carlo_bottleneck_distances_on_lines(
+            left, right, basepoints, directions, degree, delta, parallel_lines);
+      });
 }
 
 inline distance_matrix_t monte_carlo_wasserstein_distance_matrix(
@@ -470,10 +413,11 @@ inline distance_matrix_t monte_carlo_wasserstein_distance_matrix(
     double internal_p,
     double delta,
     int n_jobs) {
-  return compute_line_distance_matrix(lefts, rights, basepoints, n_jobs, [&](nb::handle left, nb::handle right, bool parallel_lines) {
-    return monte_carlo_wasserstein_distances_on_lines(
-        left, right, basepoints, directions, degree, order, internal_p, delta, parallel_lines);
-  });
+  return compute_line_distance_matrix(
+      lefts, rights, basepoints, n_jobs, [&](nb::handle left, nb::handle right, bool parallel_lines) {
+        return monte_carlo_wasserstein_distances_on_lines(
+            left, right, basepoints, directions, degree, order, internal_p, delta, parallel_lines);
+      });
 }
 
 #endif
@@ -605,11 +549,10 @@ inline double bottleneck_distance_binding(nb::handle left, nb::handle right, dou
 #endif
 }
 
-inline distance_array_t bottleneck_distances_binding(
-    nb::handle left_diagrams,
-    nb::handle right_diagrams,
-    double delta,
-    int n_jobs) {
+inline distance_array_t bottleneck_distances_binding(nb::handle left_diagrams,
+                                                     nb::handle right_diagrams,
+                                                     double delta,
+                                                     int n_jobs) {
 #if MULTIPERS_DISABLE_HERA_INTERFACE
   static_cast<void>(left_diagrams);
   static_cast<void>(right_diagrams);
@@ -636,13 +579,12 @@ inline distance_array_t bottleneck_distances_binding(
 #endif
 }
 
-inline distance_array_t wasserstein_distances_binding(
-    nb::handle left_diagrams,
-    nb::handle right_diagrams,
-    double order,
-    double internal_p,
-    double delta,
-    int n_jobs) {
+inline distance_array_t wasserstein_distances_binding(nb::handle left_diagrams,
+                                                      nb::handle right_diagrams,
+                                                      double order,
+                                                      double internal_p,
+                                                      double delta,
+                                                      int n_jobs) {
 #if MULTIPERS_DISABLE_HERA_INTERFACE
   static_cast<void>(left_diagrams);
   static_cast<void>(right_diagrams);
@@ -672,12 +614,11 @@ inline distance_array_t wasserstein_distances_binding(
 #endif
 }
 
-inline double wasserstein_distance_binding(
-    nb::handle left,
-    nb::handle right,
-    double order,
-    double internal_p,
-    double delta) {
+inline double wasserstein_distance_binding(nb::handle left,
+                                           nb::handle right,
+                                           double order,
+                                           double internal_p,
+                                           double delta) {
 #if MULTIPERS_DISABLE_HERA_INTERFACE
   static_cast<void>(left);
   static_cast<void>(right);
@@ -773,8 +714,7 @@ NB_MODULE(_hera_interface, m) {
          double internal_p,
          double delta,
          int n_jobs) {
-        return mphera::wasserstein_distances_binding(
-            left_diagrams, right_diagrams, order, internal_p, delta, n_jobs);
+        return mphera::wasserstein_distances_binding(left_diagrams, right_diagrams, order, internal_p, delta, n_jobs);
       },
       "left_diagrams"_a,
       "right_diagrams"_a,

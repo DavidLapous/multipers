@@ -15,7 +15,7 @@
 #include <vector>
 
 #if !MULTIPERS_DISABLE_SKYSCRAPER_INTERFACE
-#include "ext_interface/nanobind_registry_runtime.hpp"
+#include "ext_interface/nanobind_minpres_degree_block.hpp"
 #include "nanobind_array_utils.hpp"
 #include "skyscraper_core.hpp"
 #endif
@@ -25,7 +25,6 @@ using namespace nb::literals;
 
 #if !MULTIPERS_DISABLE_SKYSCRAPER_INTERFACE
 namespace {
-using Wrapper = multipers::nanobind_helpers::canonical_contiguous_f64_slicer_wrapper;
 using F64Vector = nb::ndarray<nb::numpy, const double, nb::ndim<1>, nb::c_contig>;
 using U64Vector = nb::ndarray<nb::numpy, const std::uint64_t, nb::ndim<1>, nb::c_contig>;
 using I64Vector = nb::ndarray<nb::numpy, const std::int64_t, nb::ndim<1>, nb::c_contig>;
@@ -57,13 +56,8 @@ struct SkyscraperInvariant {
   std::uint16_t metadata_fields = 0;
 };
 
-hnf::Presentation presentation_from_slicer(const Wrapper& wrapper) {
-  const int degree = wrapper.get_min_pres_degree();
-  if (degree < 0 || wrapper.get_slicer().get_number_of_parameters() != 2)
-    throw std::invalid_argument("Each summand must be a one-critical 2D minimal presentation.");
-  if (multipers::nanobind_helpers::has_nonempty_filtration_grid(wrapper.get_filtration_grid()))
-    throw std::invalid_argument("Summand coordinates must be unsqueezed physical coordinates.");
-  auto block = multipers::nanobind_helpers::extract_bifiltration_minpres_degree_block(wrapper, degree);
+hnf::Presentation presentation_from_slicer(nb::handle object) {
+  auto block = multipers::nanobind_helpers::extract_skyscraper_minpres_degree_block(object);
   const auto finite_grade = [](const auto& grade) { return std::isfinite(grade.first) && std::isfinite(grade.second); };
   if (!std::all_of(block.row_grades.begin(), block.row_grades.end(), finite_grade) ||
       !std::all_of(block.relation_grades.begin(), block.relation_grades.end(), finite_grade))
@@ -420,17 +414,17 @@ NB_MODULE(_skyscraper_interface, m) {
              const nb::object& corner_offsets,
              const nb::object& corners,
              const nb::dict& input_metadata) {
-             SkyscraperInvariant value;
-             value.result = result_from_arrays(x_grid,
-                                               y_grid,
-                                               box,
-                                               source_offsets,
-                                               slopes,
-                                               factor_ranks,
-                                               factor_group_ids,
-                                               staircase_offsets,
-                                               corner_offsets,
-                                               corners);
+            SkyscraperInvariant value;
+            value.result = result_from_arrays(x_grid,
+                                              y_grid,
+                                              box,
+                                              source_offsets,
+                                              slopes,
+                                              factor_ranks,
+                                              factor_group_ids,
+                                              staircase_offsets,
+                                              corner_offsets,
+                                              corners);
             apply_metadata(value, input_metadata);
             new (self) SkyscraperInvariant(std::move(value));
           },
@@ -609,11 +603,11 @@ NB_MODULE(_skyscraper_interface, m) {
         std::vector<hnf::Presentation> input;
         input.reserve(summands.size());
         for (const auto& summand : summands) {
-          auto canonical = multipers::nanobind_helpers::ensure_canonical_contiguous_f64_slicer_object(summand);
-          const auto& wrapper = nb::cast<const Wrapper&>(canonical);
-          if (degree >= 0 && wrapper.get_min_pres_degree() != degree)
+          if (!multipers::nanobind_helpers::is_native_slicer(summand))
+            throw nb::type_error("Each summand must be a Slicer.");
+          if (degree >= 0 && nb::cast<int>(summand.attr("_pres_degree")) != degree)
             throw std::invalid_argument("Summand degree does not match requested degree.");
-          input.push_back(presentation_from_slicer(wrapper));
+          input.push_back(presentation_from_slicer(summand));
         }
         hnf::GridResult result;
         {

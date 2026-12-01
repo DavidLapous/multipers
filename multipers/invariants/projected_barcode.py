@@ -70,7 +70,9 @@ def projected_barcode(
                 "Cannot change degree of an already minimal-presentation slicer."
             )
         if degree is None or degree < 0:
-            raise ValueError("Minimal-presentation input has no valid `minpres_degree`.")
+            raise ValueError(
+                "Minimal-presentation input has no valid `minpres_degree`."
+            )
         degree = int(degree)
         if not slicer.is_minres:
             _mp_logs.warn_superfluous_computation(
@@ -85,12 +87,15 @@ def projected_barcode(
                 raise ValueError("projected_barcode requires `full_resolution=True`.")
             minpres_kwargs["full_resolution"] = True
             minpres_kwargs["force"] = True
+            minpres_kwargs.setdefault("backend", "mpfree")
             resolution = slicer.minpres(degree=degree, **minpres_kwargs)
         else:
             resolution = slicer
     else:
         if degree is None or degree < 0:
-            raise ValueError("`degree` is inferred for minpres inputs, otherwise required.")
+            raise ValueError(
+                "`degree` is inferred for minpres inputs, otherwise required."
+            )
         minpres_kwargs = {} if minpres_kwargs is None else dict(minpres_kwargs)
         if not minpres_kwargs.get("full_resolution", True):
             raise ValueError("projected_barcode requires `full_resolution=True`.")
@@ -106,7 +111,7 @@ def projected_barcode(
         resolution.get_filtrations(unsqueeze=resolution.is_squeezed),
         dtype=np.float64,
     )
-    num_parameters = resolution.num_parameters
+    num_parameters = grades.shape[1]
     if directions.ndim == 1:
         if directions.shape[0] != num_parameters:
             raise ValueError(

@@ -1,3 +1,4 @@
+import itertools
 import pickle as pkl
 
 import gudhi as gd
@@ -17,37 +18,34 @@ mpfree_flag = _mpfree_interface.available()
 fd_flag = _function_delaunay_interface.available()
 
 
-def test_1():
-    st = mp.SimplexTreeMulti(num_parameters=2)
-    st.insert([0], [0, 1])
-    st.insert([1], [1, 0])
-    st.insert([0, 1], [1, 1])
-    generator_maps = [[], [], [0, 1]]
-    generator_dimensions = np.asarray([0, 0, 1], dtype=np.int32)
-    filtration_values = np.asarray([[0, 1], [1, 0], [1, 1]], dtype=np.float64)
-    for S in mps.available_slicers:
-        # TODO : investigate gudhi ??
-        if (
-            S().pers_backend.lower() == "gudhicohomology"
-            or S().is_kcritical
-            or not np.issubdtype(S().dtype, np.floating)
-        ):
-            continue
-        s = S(generator_maps, generator_dimensions, filtration_values)
-        print(type(s), s.col_type, s.pers_backend)
-
-        s.info
-        it = s.persistence_on_line(
-            [0, 0], [1, 1], ignore_infinite_filtration_values=False
-        )
-        assert len(it) == 2, (
-            "There are simplices of dim 0 and 1, but no pers ? got {}".format(len(it))
-        )
-        assert len(it[1]) == 0, "Pers of dim 1 is not empty ? got {}".format(it[1])
-        for x in it[0]:
-            if np.any(np.asarray(x)):
-                continue
-            assert x[0] == 1 and x[1] > 45, "pers should be [1,inf], got {}".format(x)
+@pytest.mark.parametrize(
+    "backend,vineyard,column",
+    [
+        ("matrix", vineyard, column)
+        for vineyard in (False, True)
+        for column in sorted(mps.available_columns)
+    ]
+    + [("clement", True, column) for column in sorted(mps.available_columns)]
+    + [
+        ("graph", False, "UNORDERED_SET"),
+        ("graph", True, "UNORDERED_SET"),
+        ("gudhicohomology", False, "UNORDERED_SET"),
+    ],
+)
+def test_1(backend, vineyard, column):
+    slicer_factory = mp.Slicer(
+        return_type_only=True, backend=backend, vineyard=vineyard, column_type=column
+    )
+    slicer = slicer_factory(
+        [[], [], [0, 1]],
+        np.asarray([0, 0, 1], dtype=np.int32),
+        np.asarray([[0, 1], [1, 0], [1, 1]], dtype=np.float64),
+    )
+    barcode = slicer.persistence_on_line(
+        [0, 0], [1, 1], ignore_infinite_filtration_values=False
+    )
+    np.testing.assert_array_equal(sorted(map(tuple, barcode[0])), [[1, 1], [1, np.inf]])
+    np.testing.assert_array_equal(barcode[1], np.empty((0, 2)))
 
 
 def test_2():
@@ -168,7 +166,7 @@ def test_representative_cycles():
         {3, 6},
     ]
     truc = [list(machin) for machin in truc]
-    slicer = mp.slicer._ContiguousSlicer_Matrix0_vine_f64(
+    slicer = mp.Slicer(return_type_only=True, vineyard=True)(
         truc,
         np.array([max(len(x) - 1, 0) for x in truc]),
         np.array([list(range(len(truc))), list(range(len(truc)))], dtype=np.double).T,
@@ -309,8 +307,10 @@ def test_get_filtrations_view_flag_one_critical():
     assert copied.shape == (len(s), s.num_parameters)
 
     viewed = s.get_filtrations(view=True)
-    viewed[0][0] = viewed[0][0] + 10.0
-    assert np.isclose(s.get_filtrations(view=True)[0][0], viewed[0][0])
+    assert all(not row.flags.writeable for row in viewed)
+    with pytest.raises(ValueError):
+        viewed[0][0] += 10.0
+    np.testing.assert_array_equal(viewed, copied)
 
     copied_after = s.get_filtrations(view=False)
     copied_after[0, 0] = copied_after[0, 0] + 5.0
@@ -319,7 +319,7 @@ def test_get_filtrations_view_flag_one_critical():
     copied_alias = s.get_filtrations(copy=True)
     viewed_alias = s.get_filtrations(copy=False)
     assert isinstance(copied_alias, np.ndarray)
-    assert isinstance(viewed_alias, tuple)
+    assert not viewed_alias.flags.writeable
 
 
 def test_get_filtration_single_view_one_critical():
@@ -330,8 +330,10 @@ def test_get_filtration_single_view_one_critical():
     s = mp.Slicer(st)
 
     f0 = s.get_filtration(0)
-    f0[0] = f0[0] + 10.0
-    assert np.isclose(s.get_filtration(0)[0], f0[0])
+    assert not f0.flags.writeable
+    with pytest.raises(ValueError):
+        f0[0] += 10.0
+    np.testing.assert_array_equal(f0, [0.0, 1.0])
     assert np.allclose(s.get_filtration(-1), s.get_filtrations(view=True)[-1])
 
     with pytest.raises(IndexError):
@@ -349,15 +351,19 @@ def test_get_boundaries_copy_and_packed_one_critical():
     assert isinstance(boundaries, tuple)
     assert all(isinstance(row, np.ndarray) for row in boundaries)
 
-    boundaries[0][:] = 123
+    assert all(not row.flags.writeable for row in boundaries)
+    with pytest.raises(ValueError):
+        boundaries[-1][0] = 123
     refreshed = s.get_boundaries()
-    assert refreshed[0].size == 0
+    np.testing.assert_array_equal(refreshed[-1], [0, 1])
 
     indptr, indices = s.get_boundaries(packed=True)
     rebuilt = tuple(indices[indptr[i] : indptr[i + 1]] for i in range(len(indptr) - 1))
     assert len(rebuilt) == len(boundaries)
     for a, b in zip(refreshed, rebuilt):
         assert np.array_equal(a, b)
+    assert not indptr.flags.writeable
+    assert not indices.flags.writeable
 
 
 def test_get_filtrations_packed_one_critical_raises():
@@ -575,7 +581,21 @@ def test_slicer_grid_squeeze_roundtrip_on_gudhi_and_multipers_simplextree():
         grid = mp.grids.compute_grid(st_)
         st_sq = st_.grid_squeeze(grid)
 
-        assert mp.Slicer(st_sq) == mp.Slicer(st_).grid_squeeze()
+        # The squeezed tree keeps its float dtype, Slicer.grid_squeeze stores int32 coordinates:
+        # compare grids, grades evaluated on them, and a slice through either evaluation.
+        from_tree, from_slicer = mp.Slicer(st_sq), mp.Slicer(st_).grid_squeeze()
+        for axis, other in zip(
+            from_tree.filtration_grid, from_slicer.filtration_grid, strict=True
+        ):
+            np.testing.assert_array_equal(axis, other)
+        assert from_tree.unsqueeze() == from_slicer.unsqueeze()
+        basepoint, direction = np.zeros(st_.num_parameters), np.ones(st_.num_parameters)
+        for bars, other in zip(
+            from_slicer.persistence_on_line(basepoint, direction),
+            from_tree.unsqueeze().persistence_on_line(basepoint, direction),
+            strict=True,
+        ):
+            np.testing.assert_array_equal(bars, other)
         assert (
             mp.Slicer(st_)._simplify_filtration()
             == mp.Slicer(st_sq).unsqueeze()._simplify_filtration()
@@ -587,17 +607,36 @@ def test_astypes():
 
     st = random_st()
 
-    for cls in mp.slicer.available_slicers:
-        target = cls()
+    configs = itertools.product(
+        (False, True),
+        (False, True),
+        mps.available_dtype,
+        mps.available_columns,
+        mps.available_pers_backend,
+        mps.available_filtration_container,
+    )
+    for config in configs:
+        try:
+            mps.get_matrix_slicer(*config)
+        except ValueError:
+            continue  # unimplemented configuration
+        vineyard, kcritical, dtype, col, pers_backend, filtration_container = config
         converted = mp.Slicer(st).astype(
-            kcritical=target.is_kcritical,
-            vineyard=target.is_vine,
-            dtype=target.dtype,
-            filtration_container=target.filtration_container,
-            col=target.col_type,
-            pers_backend=target.pers_backend,
+            kcritical=kcritical,
+            vineyard=vineyard,
+            dtype=dtype,
+            filtration_container=filtration_container,
+            col=col,
+            pers_backend=pers_backend,
         )
-        assert type(converted) is cls
+        assert (
+            converted.is_vine,
+            converted.is_kcritical,
+            converted.dtype,
+            converted.col_type,
+            converted.pers_backend,
+            converted.filtration_container,
+        ) == config
 
     slicer = mp.Slicer(st)
     assert slicer.astype() is slicer

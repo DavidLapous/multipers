@@ -515,8 +515,7 @@ class Module_interface {
     std::vector<maybe_make_signed_t<T>> out;
     {
       nanobind::gil_scoped_release release;
-      out = Gudhi::multi_persistence::compute_module_distances_to(
-          module_, Numpy_2d_span(pts), signed_distance, n_jobs);
+      out = Gudhi::multi_persistence::compute_module_distances_to(module_, Numpy_2d_span(pts), signed_distance, n_jobs);
     }
     return _wrap_as_numpy_array(std::move(out), pts.shape(0), module_.size());
   }
@@ -568,20 +567,20 @@ class Module_interface {
   friend char *serialize_value_to_char_buffer(const Module_interface &value, char *start) {
     char *curr = start;
     curr = serialize_value_to_char_buffer(value.module_, curr);
-    curr = serialize_value_to_char_buffer(value.box_, curr);
+    curr = Gudhi::serialize_value_to_char_buffer(value.box_, curr);
     return curr;
   }
 
   friend const char *deserialize_value_from_char_buffer(Module_interface &value, const char *start) {
     const char *curr = start;
     curr = deserialize_value_from_char_buffer(value.module_, curr);
-    curr = deserialize_value_from_char_buffer(value.box_, curr);
+    curr = Gudhi::deserialize_value_from_char_buffer(value.box_, curr);
     return curr;
   }
 
   friend std::size_t get_serialization_size_of(const Module_interface &value) {
     std::size_t size = get_serialization_size_of(value.module_);
-    size += get_serialization_size_of(value.box_);
+    size += Gudhi::get_serialization_size_of(value.box_);
     return size;
   }
 

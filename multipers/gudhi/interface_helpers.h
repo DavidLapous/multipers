@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <stdexcept>
 #include <type_traits>
 #include <vector>
@@ -54,6 +55,34 @@ inline void _require_cpu_array(const nanobind::ndarray<Args...> &array) {
     throw nanobind::type_error("Native persistence inputs must be CPU arrays.");
 }
 
+///////////////////// Serialized state helpers /////////////////////
+
+// Contiguous copy of a 1D int8/uint8 CPU array of any stride, or of a bytes-like object; nullopt otherwise.
+// Serialized states are read through data()/size(), so strided views must never be read in place.
+inline std::optional<std::vector<char>> _byte_snapshot(nanobind::handle obj) {
+  auto copy = [](const auto &array) {
+    auto view = array.view();
+    std::vector<char> out(view.shape(0));
+    for (std::size_t i = 0; i < out.size(); ++i) out[i] = static_cast<char>(view(i));
+    return out;
+  };
+  if (nanobind::ndarray<const std::int8_t, nanobind::ndim<1>, nanobind::device::cpu> array;
+      nanobind::try_cast(obj, array, false))
+    return copy(array);
+  if (nanobind::ndarray<const std::uint8_t, nanobind::ndim<1>, nanobind::device::cpu> array;
+      nanobind::try_cast(obj, array, false))
+    return copy(array);
+  if (PyBytes_Check(obj.ptr())) {
+    const char *data = PyBytes_AS_STRING(obj.ptr());
+    return std::vector<char>(data, data + PyBytes_GET_SIZE(obj.ptr()));
+  }
+  if (PyByteArray_Check(obj.ptr())) {
+    const char *data = PyByteArray_AS_STRING(obj.ptr());
+    return std::vector<char>(data, data + PyByteArray_GET_SIZE(obj.ptr()));
+  }
+  return std::nullopt;
+}
+
 ///////////////////// Array dtype dispatch helpers /////////////////////
 
 template <typename T, typename... Ts>
@@ -84,7 +113,7 @@ inline Array_dtype _get_dtype(nanobind::handle obj, int depth = 0) {
   }
 
   // special case of ndarray
-  if (nanobind::ndarray<> arr; nanobind::try_cast<nanobind::ndarray<>>(obj, arr)) {
+  if (nanobind::ndarray<nanobind::ro> arr; nanobind::try_cast<nanobind::ndarray<nanobind::ro>>(obj, arr)) {
     return _get_dtype(arr.dtype());
   }
 
@@ -474,30 +503,6 @@ inline nanobind::object _get_raw_filtration_data(
     return nanobind::cast(_wrap_as_numpy_array(std::move(copy), f.num_generators()));
   }
   return nanobind::cast(_wrap_view_as_numpy_array<false>(owner, container.data(), f.num_generators()));
-}
-
-template <typename T, bool Co, bool OneCritical>
-inline nanobind::tuple _get_compact_filtration_data(
-    const std::vector<
-        multi_filtration::Multi_parameter_filtration_value<multi_filtration::Degree_bifiltration<T>, Co, OneCritical>>
-        &filts) {
-  std::vector<T> values;
-  std::vector<std::int64_t> startIndices(filts.size() + 1, 0);
-
-  {
-    nanobind::gil_scoped_release release;
-    for (std::size_t i = 0; i < filts.size(); ++i) {
-      startIndices[i + 1] = startIndices[i] + filts[i].num_generators();
-    }
-    values.resize(startIndices.back());
-    for (std::size_t i = 0; i < filts.size(); ++i) {
-      const auto &container = filts[i].get_underlying_container();
-      std::copy(container.begin(), container.end(), values.begin() + startIndices[i]);
-    }
-  }
-
-  return nanobind::make_tuple(_wrap_as_numpy_array(std::move(startIndices), startIndices.size()),
-                              _wrap_as_numpy_array(std::move(values), values.size()));
 }
 
 template <class MultiFiltrationValue>

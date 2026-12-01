@@ -325,14 +325,14 @@ jobs:
           pip install dist/*.whl
         fi
 
-    - name: Verify core template ownership
+    - name: Verify Slicer core ownership
       if: ${{ env.SKIP_PYTEST != '1' }}
       shell: bash -el {0}
       run: |
         micromamba activate test
         # run outside the source tree so the *installed* package is inspected
         cd "$(mktemp -d)"
-        python "$GITHUB_WORKSPACE/repo/tools/check_core_ownership.py"
+        python "$GITHUB_WORKSPACE/repo/tools/check_slicer_core.py"
 
     - name: Run pytest
       shell: bash -el {0}

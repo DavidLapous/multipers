@@ -26,6 +26,7 @@
 #if !MULTIPERS_DISABLE_FUNCTION_DELAUNAY_INTERFACE
 #include "contiguous_slicer_bridge.hpp"
 #include "Multi_simplex_tree_interface.h"
+#include "Persistence_slices_interface.h"  // multipers::tmp_interface filtration aliases
 #endif
 
 #if FUNCTION_DELAUNAY_TIMERS
@@ -85,15 +86,14 @@ function_delaunay_interface_output<index_type> function_delaunay_interface(
 #if !MULTIPERS_DISABLE_FUNCTION_DELAUNAY_INTERFACE
 namespace multipers {
 
-using function_delaunay_simplextree_filtration =
-    tmp_interface::Multi_parameter_filtration<double, false, !false>;
+using function_delaunay_simplextree_filtration = tmp_interface::Multi_parameter_filtration<double, false, !false>;
 using function_delaunay_simplextree_interface_output =
     Gudhi::multi_persistence::Multi_simplex_tree_interface<function_delaunay_simplextree_filtration>;
 
 using function_delaunay_support_records = std::vector<std::pair<std::vector<int>, std::vector<int>>>;
 
 template <typename index_type>
-contiguous_f64_complex function_delaunay_interface_contiguous_slicer(
+Gudhi::multi_persistence::Multi_parameter_filtered_complex function_delaunay_interface_contiguous_slicer(
     const function_delaunay_interface_input<index_type>& input,
     int degree = -1,
     bool use_multi_chunk = false,
@@ -510,21 +510,17 @@ function_delaunay_simplextree_interface_output function_delaunay_simplextree_int
     const function_delaunay_interface_input<index_type>& input,
     bool verbose_output,
     function_delaunay_support_records* supports) {
-  {
-    nanobind::gil_scoped_release release;
-    // ???
-    std::optional<std::lock_guard<std::mutex>> global_state_lock;
-    if (detail::function_delaunay_interface_needs_global_state_lock()) {
-      global_state_lock.emplace(detail::function_delaunay_interface_mutex());
-    }
-  }
-
   if (input.num_points == 0) return {};
 
   function_delaunay_simplextree_interface_output::Base outSt;
 
   {
+    // Release the GIL before waiting on the backend mutex; the lock must cover the whole backend computation.
     nanobind::gil_scoped_release release;
+    std::optional<std::lock_guard<std::mutex>> global_state_lock;
+    if (detail::function_delaunay_interface_needs_global_state_lock()) {
+      global_state_lock.emplace(detail::function_delaunay_interface_mutex());
+    }
     std::size_t num_function_parameters = 0;
     auto points = detail::make_sorted_function_delaunay_points(input, &num_function_parameters);
     const auto sorted_to_original = detail::sorted_to_original_vertex_ids<int>(points);
@@ -549,7 +545,7 @@ function_delaunay_simplextree_interface_output function_delaunay_simplextree_int
 }
 
 template <typename index_type>
-contiguous_f64_complex function_delaunay_interface_contiguous_slicer(
+Gudhi::multi_persistence::Multi_parameter_filtered_complex function_delaunay_interface_contiguous_slicer(
     const function_delaunay_interface_input<index_type>& input,
     int degree,
     bool use_multi_chunk,
@@ -571,7 +567,7 @@ function_delaunay_interface(const function_delaunay_interface_input<index_type>&
 
 #if !MULTIPERS_DISABLE_FUNCTION_DELAUNAY_INTERFACE
 template <typename index_type>
-contiguous_f64_complex
+Gudhi::multi_persistence::Multi_parameter_filtered_complex
 function_delaunay_interface_contiguous_slicer(const function_delaunay_interface_input<index_type>&, int, bool, bool) {
   throw std::runtime_error(
       "function_delaunay interface is not available at compile time. Install/checkout headers and rebuild.");

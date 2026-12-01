@@ -1,59 +1,184 @@
 #pragma once
 
+#include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
-#include <gudhi/simple_mdspan.h>
-
-#include "Persistence_slices_interface.h"
+#include <gudhi/Slicer.h>
 
 namespace multipers {
 
-template <typename value_type>
-using contiguous_filtration = multipers::tmp_interface::filtration_options<
-    multipers::tmp_interface::Filtration_containers_strs::Flat_container,
-    false,
-    value_type>;
+template <typename T>
+inline double checked_provider_double(
+    T value,
+    Gudhi::multi_persistence::Grade_encoding encoding = Gudhi::multi_persistence::Grade_encoding::Physical) {
+  if (encoding == Gudhi::multi_persistence::Grade_encoding::Indexed) {
+    if (value == T(-1)) return -std::numeric_limits<double>::infinity();
+    if (value == T(-2)) return std::numeric_limits<double>::infinity();
+  }
+  if constexpr (std::is_integral_v<T>) {
+    if (value == std::numeric_limits<T>::max()) return std::numeric_limits<double>::infinity();
+    if (value == std::numeric_limits<T>::lowest()) return -std::numeric_limits<double>::infinity();
+    using U = std::make_unsigned_t<T>;
+    const U magnitude = value < 0 ? U(0) - static_cast<U>(value) : static_cast<U>(value);
+    const auto bits = std::bit_width(magnitude);
+    constexpr auto precision = std::numeric_limits<double>::digits;
+    if (bits > precision && (magnitude & ((U(1) << (bits - precision)) - 1)) != 0)
+      throw std::invalid_argument("Integer grade is not exactly representable as float64.");
+  }
+  const auto result = static_cast<double>(value);
+  return result;
+}
 
-using contiguous_i32_filtration = contiguous_filtration<std::int32_t>;
+template <typename T>
+inline std::int64_t checked_provider_int64(
+    T value,
+    Gudhi::multi_persistence::Grade_encoding encoding = Gudhi::multi_persistence::Grade_encoding::Physical) {
+  if (encoding == Gudhi::multi_persistence::Grade_encoding::Indexed) {
+    if (value == T(-1)) return std::numeric_limits<std::int64_t>::min();
+    if (value == T(-2)) return std::numeric_limits<std::int64_t>::max();
+  }
+  if constexpr (std::is_integral_v<T>) {
+    if (value == std::numeric_limits<T>::lowest()) return std::numeric_limits<std::int64_t>::min();
+    if (value == std::numeric_limits<T>::max()) return std::numeric_limits<std::int64_t>::max();
+    if (!std::in_range<std::int64_t>(value)) throw std::invalid_argument("Filtration coordinate exceeds int64 range.");
+  } else {
+    if (value == -std::numeric_limits<T>::infinity()) return std::numeric_limits<std::int64_t>::min();
+    if (value == std::numeric_limits<T>::infinity()) return std::numeric_limits<std::int64_t>::max();
+    if (!std::isfinite(value) || std::trunc(value) != value || static_cast<double>(value) < -0x1p63 ||
+        static_cast<double>(value) >= 0x1p63)
+      throw std::invalid_argument("Filtration coordinate must be an exact int64 integer.");
+  }
+  return static_cast<std::int64_t>(value);
+}
 
-using contiguous_f64_filtration = contiguous_filtration<double>;
+// Typed, immutable numerical views. Dispatch once before traversing a packed
+// payload; these views never own persistence state or expand stored lifetimes.
+template <typename T>
+class grade_lifetime_view {
+ public:
+  grade_lifetime_view(Gudhi::multi_persistence::Grade_view grades, std::size_t cell) : grades_(grades), cell_(cell) {}
 
-using kcontiguous_f64_filtration = multipers::tmp_interface::
-    filtration_options<multipers::tmp_interface::Filtration_containers_strs::Flat_container, true, double>;
+  std::size_t num_parameters() const { return grades_.num_parameters; }
 
-template <typename value_type>
-using contiguous_slicer = multipers::tmp_interface::TrucPythonInterface<
-    multipers::tmp_interface::BackendsEnum::Matrix,
-    false,
-    false,
-    value_type,
-    multipers::tmp_interface::Available_columns::UNORDERED_SET,
-    multipers::tmp_interface::Filtration_containers_strs::Flat_container>;
+  std::size_t num_generators() const {
+    if (grades_.storage == Gudhi::multi_persistence::Lifetime_storage::OneCritical) return 1;
+    return grades_.cell_corner_offsets[cell_ + 1] - grades_.cell_corner_offsets[cell_];
+  }
 
-using contiguous_i32_slicer = contiguous_slicer<std::int32_t>;
+  T operator()(std::size_t corner, std::size_t parameter) const {
+    if (corner >= num_generators() || parameter >= num_parameters())
+      throw std::out_of_range("Grade coordinate is outside its stored lifetime.");
+    const auto first = grades_.storage == Gudhi::multi_persistence::Lifetime_storage::OneCritical
+                           ? cell_
+                           : grades_.cell_corner_offsets[cell_];
+    const auto* values = static_cast<const T*>(grades_.values);
+    return values[(first + corner) * num_parameters() + parameter];
+  }
 
-using contiguous_f64_slicer = contiguous_slicer<double>;
+  class corner_view {
+   public:
+    corner_view(Gudhi::multi_persistence::Grade_view grades, std::size_t cell, std::size_t corner)
+        : grades_(grades), cell_(cell), corner_(corner) {}
 
-using kcontiguous_f64_slicer = multipers::tmp_interface::TrucPythonInterface<
-    multipers::tmp_interface::BackendsEnum::Matrix,
-    false,
-    true,
-    double,
-    multipers::tmp_interface::Available_columns::UNORDERED_SET,
-    multipers::tmp_interface::Filtration_containers_strs::Flat_container>;
+    std::size_t size() const { return grades_.num_parameters; }
 
-template <typename value_type>
-using contiguous_complex =
-    Gudhi::multi_persistence::Multi_parameter_filtered_complex<contiguous_filtration<value_type>>;
+    T operator[](std::size_t parameter) const { return grade_lifetime_view(grades_, cell_)(corner_, parameter); }
 
-using contiguous_i32_complex = contiguous_complex<std::int32_t>;
+    struct iterator {
+      using value_type = T;
+      using difference_type = std::ptrdiff_t;
+      using iterator_category = std::forward_iterator_tag;
+      using pointer = void;
+      using reference = T;
+      const corner_view* owner;
+      std::size_t parameter;
 
-using contiguous_f64_complex = contiguous_complex<double>;
+      T operator*() const { return (*owner)[parameter]; }
+
+      iterator& operator++() {
+        ++parameter;
+        return *this;
+      }
+
+      iterator operator++(int) {
+        auto old = *this;
+        ++*this;
+        return old;
+      }
+
+      bool operator==(const iterator&) const = default;
+    };
+
+    iterator begin() const { return {this, 0}; }
+
+    iterator end() const { return {this, size()}; }
+
+   private:
+    Gudhi::multi_persistence::Grade_view grades_;
+    std::size_t cell_;
+    std::size_t corner_;
+  };
+
+  corner_view operator[](std::size_t corner) const { return {grades_, cell_, corner}; }
+
+  bool is_plus_inf() const {
+    if (num_generators() == 0) return true;
+    if (num_generators() != 1) return false;
+    for (std::size_t p = 0; p < num_parameters(); ++p) {
+      const auto value = (*this)(0, p);
+      if (grades_.encoding == Gudhi::multi_persistence::Grade_encoding::Indexed) {
+        if (value != T(-2)) return false;
+      } else if constexpr (std::is_floating_point_v<T>) {
+        if (value != std::numeric_limits<T>::infinity()) return false;
+      } else {
+        if (value != std::numeric_limits<T>::max()) return false;
+      }
+    }
+    return true;
+  }
+
+ private:
+  Gudhi::multi_persistence::Grade_view grades_;
+  std::size_t cell_;
+};
+
+template <typename T>
+class grade_rows_view {
+ public:
+  explicit grade_rows_view(Gudhi::multi_persistence::Grade_view grades) : grades_(grades) {}
+
+  std::size_t size() const { return grades_.cell_count; }
+
+  grade_lifetime_view<T> operator[](std::size_t cell) const { return {grades_, cell}; }
+
+ private:
+  Gudhi::multi_persistence::Grade_view grades_;
+};
+
+template <typename Func>
+decltype(auto) dispatch_slicer_grades(const Gudhi::multi_persistence::Slicer& slicer, Func&& func) {
+  const auto view = slicer.grade_view();
+  using Gudhi::multi_persistence::Grade_scalar;
+  switch (view.scalar) {
+    case Grade_scalar::Int32:
+      return std::forward<Func>(func).template operator()<std::int32_t>(grade_rows_view<std::int32_t>(view));
+    case Grade_scalar::Int64:
+      return std::forward<Func>(func).template operator()<std::int64_t>(grade_rows_view<std::int64_t>(view));
+    case Grade_scalar::Float32:
+      return std::forward<Func>(func).template operator()<float>(grade_rows_view<float>(view));
+    case Grade_scalar::Float64:
+      return std::forward<Func>(func).template operator()<double>(grade_rows_view<double>(view));
+  }
+  throw std::invalid_argument("Unsupported grade scalar.");
+}
 
 struct packed_morphism_columns {
   const std::uint64_t* indptr = nullptr;
@@ -62,138 +187,160 @@ struct packed_morphism_columns {
   std::size_t indices_size = 0;
 };
 
-template <typename value_type>
-inline contiguous_complex<value_type> build_contiguous_slicer_from_owned_output(
-    const std::vector<value_type>& filtration_values,
+template <typename T>
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex build_contiguous_slicer_from_owned_output(
+    const std::vector<T>& filtration_values,
     std::size_t num_parameters,
     std::vector<std::vector<std::uint32_t>>&& boundaries,
     std::vector<int>&& dimensions) {
-  const std::size_t num_generators = dimensions.size();
-  if (boundaries.size() != num_generators) {
+  using namespace Gudhi::multi_persistence;
+  const auto count = dimensions.size();
+  if (boundaries.size() != count)
     throw std::invalid_argument("Invalid interface output: sizes of filtrations, boundaries and dimensions differ.");
-  }
-  if (num_generators == 0) {
-    if (!filtration_values.empty()) {
+  if (!count) {
+    if (!filtration_values.empty())
       throw std::invalid_argument("Invalid interface output: filtration data without generators.");
-    }
+    num_parameters = 0;
   } else {
-    if (num_parameters == 0) {
-      throw std::invalid_argument("Invalid interface output: empty filtration grade.");
-    }
-    if (filtration_values.size() != num_generators * num_parameters) {
+    if (!num_parameters) throw std::invalid_argument("Invalid interface output: empty filtration grade.");
+    if (count > std::numeric_limits<std::size_t>::max() / num_parameters ||
+        filtration_values.size() != count * num_parameters)
       throw std::invalid_argument("Invalid interface output: filtration data has wrong shape.");
+  }
+  Packed_topology topology;
+  topology.dimensions.assign(dimensions.begin(), dimensions.end());
+  topology.boundary_offsets.reserve(count + 1);
+  std::size_t incidences = 0;
+  for (const auto& boundary : boundaries) {
+    if (boundary.size() > topology.boundary_indices.max_size() - incidences)
+      throw std::overflow_error("Packed boundary payload exceeds vector capacity.");
+    incidences += boundary.size();
+  }
+  topology.boundary_indices.reserve(incidences);
+  for (const auto& boundary : boundaries) {
+    topology.boundary_offsets.push_back(topology.boundary_indices.size());
+    topology.boundary_indices.insert(topology.boundary_indices.end(), boundary.begin(), boundary.end());
+  }
+  topology.boundary_offsets.push_back(topology.boundary_indices.size());
+  Packed_grades grades;
+  if constexpr (std::is_same_v<T, std::int32_t>)
+    grades.scalar = Grade_scalar::Int32;
+  else if constexpr (std::is_same_v<T, std::int64_t>)
+    grades.scalar = Grade_scalar::Int64;
+  else if constexpr (std::is_same_v<T, float>)
+    grades.scalar = Grade_scalar::Float32;
+  else {
+    static_assert(std::is_same_v<T, double>);
+    grades.scalar = Grade_scalar::Float64;
+  }
+  grades.cell_count = count;
+  grades.num_parameters = num_parameters;
+  grades.physical_values = filtration_values;
+  return Multi_parameter_filtered_complex::from_owned(std::move(topology), std::move(grades));
+}
+
+template <typename T, typename Index>
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex build_contiguous_slicer_from_output(
+    const std::vector<T>& values,
+    std::size_t width,
+    const std::vector<std::vector<Index>>& boundaries,
+    const std::vector<int>& dimensions) {
+  std::vector<std::vector<std::uint32_t>> converted(boundaries.size());
+  for (std::size_t cell = 0; cell < boundaries.size(); ++cell) {
+    converted[cell].reserve(boundaries[cell].size());
+    for (const auto face : boundaries[cell]) {
+      if (!std::in_range<std::uint32_t>(face))
+        throw std::invalid_argument("Invalid boundary index: exceeds uint32 range or is negative.");
+      converted[cell].push_back(static_cast<std::uint32_t>(face));
     }
   }
-
-  std::vector<contiguous_filtration<value_type>> c_filtrations;
-  c_filtrations.reserve(num_generators);
-  const auto grades = Gudhi::Simple_mdspan<const value_type, Gudhi::dextents<std::size_t, 2>>(
-      filtration_values.data(), num_generators, num_parameters);
-  for (std::size_t i = 0; i < num_generators; ++i) {
-    const value_type* row_begin = grades.data_handle() + i * grades.stride(0);
-    c_filtrations.emplace_back(row_begin, row_begin + num_parameters);
-  }
-
-  return contiguous_complex<value_type>(std::move(boundaries), std::move(dimensions), std::move(c_filtrations));
+  return build_contiguous_slicer_from_owned_output(values, width, std::move(converted), std::vector<int>(dimensions));
 }
 
-template <typename value_type, typename index_type>
-inline contiguous_complex<value_type> build_contiguous_slicer_from_output(
-    const std::vector<value_type>& filtration_values,
-    std::size_t num_parameters,
-    const std::vector<std::vector<index_type>>& boundaries,
+template <typename Index>
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex build_contiguous_f64_slicer_from_output(
+    const std::vector<double>& values,
+    std::size_t width,
+    const std::vector<std::vector<Index>>& boundaries,
     const std::vector<int>& dimensions) {
-  const std::size_t num_generators = dimensions.size();
-  if (boundaries.size() != num_generators) {
-    throw std::invalid_argument("Invalid interface output: sizes of filtrations, boundaries and dimensions differ.");
-  }
-
-  std::vector<std::vector<std::uint32_t>> c_boundaries;
-  c_boundaries.resize(num_generators);
-  for (std::size_t i = 0; i < num_generators; ++i) {
-    c_boundaries[i].reserve(boundaries[i].size());
-    for (const auto idx : boundaries[i]) {
-      if (idx < 0) {
-        throw std::invalid_argument("Invalid boundary index: negative index.");
-      }
-      if (static_cast<unsigned long long>(idx) > std::numeric_limits<uint32_t>::max()) {
-        throw std::invalid_argument("Invalid boundary index: exceeds uint32 range.");
-      }
-      c_boundaries[i].push_back(static_cast<uint32_t>(idx));
-    }
-  }
-
-  return build_contiguous_slicer_from_owned_output<value_type>(
-      filtration_values, num_parameters, std::move(c_boundaries), std::vector<int>(dimensions));
+  return build_contiguous_slicer_from_output(values, width, boundaries, dimensions);
 }
 
-template <typename index_type>
-inline contiguous_f64_complex build_contiguous_f64_slicer_from_output(
-    const std::vector<double>& filtration_values,
-    std::size_t num_parameters,
-    const std::vector<std::vector<index_type>>& boundaries,
+template <typename Index>
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex build_contiguous_i64_slicer_from_output(
+    const std::vector<std::vector<std::int64_t>>& values,
+    const std::vector<std::vector<Index>>& boundaries,
     const std::vector<int>& dimensions) {
-  return build_contiguous_slicer_from_output<double, index_type>(
-      filtration_values, num_parameters, boundaries, dimensions);
-}
-
-template <typename index_type>
-inline contiguous_i32_complex build_contiguous_i32_slicer_from_output(
-    const std::vector<std::vector<std::int64_t>>& filtration_values,
-    const std::vector<std::vector<index_type>>& boundaries,
-    const std::vector<int>& dimensions) {
-  const std::size_t num_parameters = filtration_values.empty() ? 0 : filtration_values.front().size();
-  std::vector<std::int32_t> grade_values;
-  grade_values.reserve(filtration_values.size() * num_parameters);
-  for (const auto& grade : filtration_values) {
-    if (grade.size() != num_parameters) {
+  const auto width = values.empty() ? 0 : values.front().size();
+  std::vector<std::int64_t> flat;
+  if (width && values.size() > flat.max_size() / width)
+    throw std::overflow_error("Filtration payload exceeds vector capacity.");
+  flat.reserve(values.size() * width);
+  for (const auto& row : values) {
+    if (row.size() != width)
       throw std::invalid_argument("Invalid interface output: inconsistent filtration grade sizes.");
-    }
-    for (const auto value : grade) {
-      if (value < std::numeric_limits<std::int32_t>::min() || value > std::numeric_limits<std::int32_t>::max()) {
+    flat.insert(flat.end(), row.begin(), row.end());
+  }
+  return build_contiguous_slicer_from_output(flat, width, boundaries, dimensions);
+}
+
+template <typename Index>
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex build_contiguous_i32_slicer_from_output(
+    const std::vector<std::vector<std::int64_t>>& values,
+    const std::vector<std::vector<Index>>& boundaries,
+    const std::vector<int>& dimensions) {
+  const auto width = values.empty() ? 0 : values.front().size();
+  std::vector<std::int32_t> flat;
+  if (width && values.size() > flat.max_size() / width)
+    throw std::overflow_error("Filtration payload exceeds vector capacity.");
+  flat.reserve(values.size() * width);
+  for (const auto& row : values) {
+    if (row.size() != width)
+      throw std::invalid_argument("Invalid interface output: inconsistent filtration grade sizes.");
+    for (const auto value : row) {
+      if (!std::in_range<std::int32_t>(value))
         throw std::invalid_argument("Invalid interface output: filtration coordinate exceeds int32 range.");
-      }
-      grade_values.push_back(static_cast<std::int32_t>(value));
+      flat.push_back(static_cast<std::int32_t>(value));
     }
   }
-  return build_contiguous_slicer_from_output<std::int32_t, index_type>(
-      grade_values, num_parameters, boundaries, dimensions);
+  return build_contiguous_slicer_from_output(flat, width, boundaries, dimensions);
 }
 
-template <typename index_type>
-inline contiguous_f64_complex build_contiguous_f64_slicer_from_output(
-    const std::vector<std::vector<double>>& filtration_values,
-    const std::vector<std::vector<index_type>>& boundaries,
+template <typename Index>
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex build_contiguous_f64_slicer_from_output(
+    const std::vector<std::vector<double>>& values,
+    const std::vector<std::vector<Index>>& boundaries,
     const std::vector<int>& dimensions) {
-  const std::size_t num_parameters = filtration_values.empty() ? 0 : filtration_values.front().size();
-  std::vector<double> grade_values;
-  grade_values.reserve(filtration_values.size() * num_parameters);
-  for (const auto& grade : filtration_values) {
-    if (grade.size() != num_parameters) {
+  const auto width = values.empty() ? 0 : values.front().size();
+  std::vector<double> flat;
+  if (width && values.size() > flat.max_size() / width)
+    throw std::overflow_error("Filtration payload exceeds vector capacity.");
+  flat.reserve(values.size() * width);
+  for (const auto& row : values) {
+    if (row.size() != width)
       throw std::invalid_argument("Invalid interface output: inconsistent filtration grade sizes.");
-    }
-    grade_values.insert(grade_values.end(), grade.begin(), grade.end());
+    flat.insert(flat.end(), row.begin(), row.end());
   }
-  return build_contiguous_f64_slicer_from_output<index_type>(grade_values, num_parameters, boundaries, dimensions);
+  return build_contiguous_slicer_from_output(flat, width, boundaries, dimensions);
 }
 
-template <typename index_type>
-inline contiguous_f64_complex build_contiguous_f64_slicer_from_output(
-    const std::vector<std::pair<double, double>>& filtration_values,
-    const std::vector<std::vector<index_type>>& boundaries,
+template <typename Index>
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex build_contiguous_f64_slicer_from_output(
+    const std::vector<std::pair<double, double>>& values,
+    const std::vector<std::vector<Index>>& boundaries,
     const std::vector<int>& dimensions) {
-  std::vector<double> grade_values;
-  grade_values.reserve(2 * filtration_values.size());
-  for (const auto& grade : filtration_values) {
-    grade_values.push_back(grade.first);
-    grade_values.push_back(grade.second);
+  std::vector<double> flat;
+  flat.reserve(2 * values.size());
+  for (const auto& row : values) {
+    flat.push_back(row.first);
+    flat.push_back(row.second);
   }
-  return build_contiguous_f64_slicer_from_output<index_type>(grade_values, 2, boundaries, dimensions);
+  return build_contiguous_slicer_from_output(flat, 2, boundaries, dimensions);
 }
 
-template <typename slicer_type, typename complex_type>
-inline void build_slicer_from_complex(slicer_type& target, complex_type& complex) {
-  target = slicer_type(std::move(complex));
+inline void build_slicer_from_complex(Gudhi::multi_persistence::Slicer& target,
+                                      Gudhi::multi_persistence::Multi_parameter_filtered_complex& complex) {
+  target.replace_complex(std::move(complex));
 }
 
 }  // namespace multipers

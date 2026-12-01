@@ -15,7 +15,6 @@
 
 #if !MULTIPERS_DISABLE_MULTI_CRITICAL_INTERFACE
 #include "ext_interface/packed_multi_critical_bridge.hpp"
-#include "ext_interface/nanobind_registry_helpers.hpp"
 #include "ext_interface/nanobind_registry_runtime.hpp"
 #include "nanobind_array_utils.hpp"
 #include "multi_critical/basic.h"
@@ -31,7 +30,6 @@ using namespace nb::literals;
 #if !MULTIPERS_DISABLE_MULTI_CRITICAL_INTERFACE
 namespace mpmc {
 
-using CanonicalWrapper = multipers::nanobind_helpers::canonical_kcontiguous_f64_slicer_wrapper;
 using multipers::nanobind_utils::owned_array;
 using multipers::nanobind_utils::tuple_from_size;
 
@@ -370,22 +368,24 @@ nb::tuple output_to_raw_arrays(const multipers::multi_critical_interface_output<
                         owned_array<double>(std::move(grades), {output.filtration_values.size(), size_t(2)}));
 }
 
-nb::object output_to_slicer(int target_template_id,
+nb::object output_to_slicer(nb::object original,
                             const multipers::multi_critical_interface_output<int>& output,
                             bool mark_minpres = false,
-                            int degree = -1) {
+                            int degree = -1,
+                            bool kcritical = false) {
   std::vector<int> dims(output.dimensions.begin(), output.dimensions.end());
   if (mark_minpres) {
     for (auto& d : dims) d -= 1;
   }
   auto complex = multipers::build_contiguous_f64_slicer_from_output(output.filtration_values, output.boundaries, dims);
-  nb::object canonical_out = nb::borrow<nb::object>(nb::type<CanonicalWrapper>())();
-  auto& canonical_wrapper = nb::cast<CanonicalWrapper&>(canonical_out);
-  multipers::build_slicer_from_complex(canonical_wrapper.get_slicer(), complex);
+  nb::object out =
+      multipers::nanobind_helpers::build_slicer_object_from_complex(original, std::move(complex), kcritical);
   if (mark_minpres) {
-    canonical_wrapper.set_min_pres_degree(degree);
+    out.attr("_pres_degree") = degree;
+    out.attr("_is_minpres") = true;
+    out.attr("_is_minres") = false;
   }
-  return multipers::nanobind_helpers::astype_slicer_to_template_id(canonical_out, target_template_id);
+  return out;
 }
 
 }  // namespace mpmc
@@ -412,11 +412,7 @@ NB_MODULE(_multi_critical_interface, m) {
   m.def("minpres_from_packed", unavailable);
   m.def("minpres_all_from_packed", unavailable);
 #else
-  auto available = []() {
-    if (!multipers::multi_critical_interface_available()) return false;
-    return multipers::nanobind_helpers::has_slicer_filtration_container(
-        multipers::nanobind_helpers::SlicerDescriptorList{}, "Flat");
-  };
+  auto available = []() { return multipers::multi_critical_interface_available(); };
   m.def("_is_available", available);
   m.def("available", available);
   m.def("require", [require, available]() { require(available()); });
@@ -440,42 +436,39 @@ NB_MODULE(_multi_critical_interface, m) {
           throw std::runtime_error("Algo should be path or tree.");
         }
         bool swedish = swedish_obj.is_none() ? !degree_obj.is_none() : nb::cast<bool>(swedish_obj);
-        int target_template_id =
-            multipers::nanobind_helpers::related_slicer_template_id(slicer, kcritical, filtration_container);
-        nb::object input_slicer = multipers::nanobind_helpers::ensure_canonical_kcontiguous_f64_slicer_object(slicer);
-        auto& input_wrapper = nb::cast<mpmc::CanonicalWrapper&>(input_slicer);
+        if (filtration_container != "contiguous") {
+          throw std::invalid_argument("Native slicers use contiguous filtration storage.");
+        }
+        const auto& input_slicer = *multipers::nanobind_helpers::cast_slicer(slicer);
         if (!reduce) {
           multipers::multi_critical_interface_output<int> out;
           {
             nb::gil_scoped_release release;
-            auto input =
-                multipers::multi_critical_detail::multi_critical_input_from_kcontiguous_slicer(input_wrapper.get_slicer());
+            auto input = multipers::multi_critical_detail::multi_critical_input_from_kcontiguous_slicer(input_slicer);
             out = multipers::multi_critical_resolution_interface<int>(input, use_logpath, true, verbose);
           }
-          return mpmc::output_to_slicer(target_template_id, out, false, -1);
+          return mpmc::output_to_slicer(slicer, out, false, -1, kcritical);
         }
         if (degree_obj.is_none()) {
           std::vector<multipers::multi_critical_interface_output<int>> outs;
           {
             nb::gil_scoped_release release;
-            auto input =
-                multipers::multi_critical_detail::multi_critical_input_from_kcontiguous_slicer(input_wrapper.get_slicer());
+            auto input = multipers::multi_critical_detail::multi_critical_input_from_kcontiguous_slicer(input_slicer);
             outs = multipers::multi_critical_minpres_all_interface<int>(input, use_logpath, true, verbose, swedish);
           }
           return nb::object(mpmc::tuple_from_size(outs.size(), [&](size_t i) -> nb::object {
-            return mpmc::output_to_slicer(target_template_id, outs[i], true, (int)i);
+            return mpmc::output_to_slicer(slicer, outs[i], true, (int)i, kcritical);
           }));
         }
         int degree = nb::cast<int>(degree_obj);
         multipers::multi_critical_interface_output<int> out;
         {
           nb::gil_scoped_release release;
-          auto input =
-              multipers::multi_critical_detail::multi_critical_input_from_kcontiguous_slicer(input_wrapper.get_slicer());
+          auto input = multipers::multi_critical_detail::multi_critical_input_from_kcontiguous_slicer(input_slicer);
           out =
               multipers::multi_critical_minpres_interface<int>(input, degree + 1, use_logpath, true, verbose, swedish);
         }
-        return mpmc::output_to_slicer(target_template_id, out, true, degree);
+        return mpmc::output_to_slicer(slicer, out, true, degree, kcritical);
       },
       "slicer"_a,
       "reduce"_a = false,

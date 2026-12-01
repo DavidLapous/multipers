@@ -1208,9 +1208,12 @@ def CoreDelaunay(
     then takes the nerve. It is contained in the Delaunay complex and is much
     smaller than the full core Cech bifiltration, while remaining interleaved
     with both the core and multicover bifiltrations. For each simplex and each
-    requested density value ``k``, the implementation adds the critical value
-    ``(max(alpha, beta * D_k), k)``, where ``alpha`` is the alpha-complex value
-    and ``D_k`` is the largest k-core distance over the simplex vertices.
+    requested density value ``k``, the radius is ``max(alpha, beta * D_k)``,
+    where ``alpha`` is the alpha-complex radius and ``D_k`` is the largest
+    k-core distance over the simplex vertices. The stored grades form a minimal
+    staircase: among sampled k-values with exactly equal radii, only the largest
+    k is retained. The density coordinate is ``-k``, or ``max(ks) - k`` when
+    ``positive_degree=True``.
 
     Parameters
     ----------

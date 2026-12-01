@@ -43,13 +43,14 @@ struct twopac_minpres_with_generators_output {
 inline bool twopac_interface_available();
 
 template <typename index_type>
-twopac_interface_output<index_type> twopac_minpres_interface(const twopac_interface_input<index_type>& input,
-                                                             int degree,
-                                                             bool full_resolution = true,
-                                                             bool use_chunk = true,
-                                                             bool use_clearing = false,
-                                                             bool verbose_output = false,
-                                                             twopac_minpres_algorithm algorithm = twopac_minpres_algorithm::cohomology);
+twopac_interface_output<index_type> twopac_minpres_interface(
+    const twopac_interface_input<index_type>& input,
+    int degree,
+    bool full_resolution = true,
+    bool use_chunk = true,
+    bool use_clearing = false,
+    bool verbose_output = false,
+    twopac_minpres_algorithm algorithm = twopac_minpres_algorithm::cohomology);
 
 template <typename index_type>
 twopac_minpres_with_generators_output<index_type> twopac_minpres_with_generators_interface(
@@ -76,33 +77,43 @@ twopac_minpres_with_generators_output<index_type> twopac_minpres_with_generators
 
 namespace multipers {
 
-template <typename contiguous_slicer_type>
-contiguous_f64_complex twopac_minpres_contiguous_interface(contiguous_slicer_type& input,
-                                                           int degree,
-                                                           bool full_resolution = true,
-                                                           bool use_chunk = true,
-                                                           bool use_clearing = false,
-                                                           bool verbose_output = false,
-                                                           twopac_minpres_algorithm algorithm = twopac_minpres_algorithm::cohomology);
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex twopac_minpres_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& input,
+    int degree,
+    bool full_resolution = true,
+    bool use_chunk = true,
+    bool use_clearing = false,
+    bool verbose_output = false,
+    twopac_minpres_algorithm algorithm = twopac_minpres_algorithm::cohomology);
 
-template <typename contiguous_slicer_type>
-std::pair<contiguous_f64_complex, twopac_generator_matrix_output<int>>
-twopac_minpres_with_generators_contiguous_interface(contiguous_slicer_type& input,
-                                                    int degree,
-                                                    bool full_resolution = true,
-                                                    bool use_chunk = false,
-                                                    bool use_clearing = false,
-                                                    bool verbose_output = false,
-                                                    twopac_minpres_algorithm algorithm = twopac_minpres_algorithm::cohomology);
+inline std::pair<Gudhi::multi_persistence::Multi_parameter_filtered_complex, twopac_generator_matrix_output<int>>
+twopac_minpres_with_generators_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& input,
+    int degree,
+    bool full_resolution = true,
+    bool use_chunk = false,
+    bool use_clearing = false,
+    bool verbose_output = false,
+    twopac_minpres_algorithm algorithm = twopac_minpres_algorithm::cohomology);
 
 }  // namespace multipers
 #endif
 
 #ifndef MULTIPERS_HAS_2PAC_INTERFACE
-#if !MULTIPERS_DISABLE_2PAC_INTERFACE && __has_include("Cone.hpp") && __has_include("chunk.hpp") && \
-    __has_include("complexes.hpp") && __has_include("computation.hpp") && __has_include("factor.hpp") && \
-    __has_include("lw.hpp") && __has_include("matrices.hpp") && __has_include("minimize.hpp") && \
-    __has_include("time_measurement.hpp")
+#if !MULTIPERS_DISABLE_2PAC_INTERFACE &&                                                            \
+    __has_include("Cone.hpp") && __has_include(                                                     \
+                                     "chunk.hpp") &&                                                \
+                                     __has_include(                                                 \
+                                         "complexes.hpp") &&                                        \
+                                         __has_include(                                             \
+                                             "computation.hpp") &&                                  \
+                                             __has_include(                                         \
+                                                 "factor.hpp") &&                                   \
+                                                 __has_include(                                     \
+                                                     "lw.hpp") &&                                   \
+                                                     __has_include("matrices.hpp") &&               \
+                                                                   __has_include("minimize.hpp") && \
+                                                                                 __has_include("time_measurement.hpp")
 #define MULTIPERS_HAS_2PAC_INTERFACE 1
 #else
 #define MULTIPERS_HAS_2PAC_INTERFACE 0
@@ -283,10 +294,16 @@ inline std::vector<GradedMatrix> build_boundary_matrices(const twopac_interface_
 
 inline twopac_resolution_t homology_step(GradedMatrix D,
                                          std::optional<GradedMatrix>& cycles,
-                                         std::optional<GradedMatrix>* generators = nullptr) {
+                                         std::optional<GradedMatrix>* generators = nullptr,
+                                         bool reduced_h0 = true) {
   if (!cycles) {
-    auto E = GradedMatrix::ones({{grade::min, grade::min}}, D.row_grades);
-    cycles = std::get<0>(kernel_mgs(E));
+    if (reduced_h0) {
+      auto E = GradedMatrix::ones({{grade::min, grade::min}}, D.row_grades);
+      cycles = std::get<0>(kernel_mgs(E));
+    } else {
+      // Without an augmentation, every degree-zero generator is a cycle.
+      cycles = GradedMatrix(D.row_grades, D.row_grades, SparseMatrix::eye(static_cast<uint>(D.rows())));
+    }
   }
 
   GradedMatrix next_cycles;
@@ -463,37 +480,28 @@ inline twopac_interface_output<index_type> convert_resolution_to_output(twopac_r
   return out;
 }
 
-template <typename index_type, typename contiguous_slicer_type>
-inline twopac_interface_input<index_type> convert_contiguous_slicer_to_input(contiguous_slicer_type& slicer) {
-  twopac_interface_input<index_type> input;
-
+template <typename index_type>
+inline twopac_interface_input<index_type> convert_contiguous_slicer_to_input(
+    const Gudhi::multi_persistence::Slicer& slicer) {
   const auto dimensions = slicer.get_dimensions();
-  const auto& boundaries = slicer.get_boundaries();
-  auto& filtrations = slicer.get_filtration_values();
-  const std::size_t num_generators = dimensions.size();
-
-  if (boundaries.size() != num_generators || filtrations.size() != num_generators) {
-    throw std::invalid_argument("Invalid slicer content: sizes of filtrations, boundaries and dimensions differ.");
-  }
-
-  input.dimensions = dimensions;
-  input.boundaries.resize(num_generators);
-  input.filtration_values.resize(num_generators);
-
-  for (std::size_t i = 0; i < num_generators; ++i) {
-    input.boundaries[i].reserve(boundaries[i].size());
-    for (const auto idx : boundaries[i]) {
-      input.boundaries[i].push_back(static_cast<index_type>(idx));
+  const auto encoding = slicer.grade_view().encoding;
+  return dispatch_slicer_grades(slicer, [&]<typename T>(const auto& filtrations) {
+    twopac_interface_input<index_type> input;
+    input.dimensions.assign(dimensions.begin(), dimensions.end());
+    input.boundaries.resize(dimensions.size());
+    input.filtration_values.resize(dimensions.size());
+    for (std::size_t i = 0; i < dimensions.size(); ++i) {
+      const auto boundary = slicer.get_boundary(i);
+      input.boundaries[i].reserve(boundary.size());
+      for (const auto idx : boundary) input.boundaries[i].push_back(static_cast<index_type>(idx));
+      if (filtrations[i].num_parameters() != 2 || filtrations[i].num_generators() != 1) {
+        throw std::invalid_argument("2pac bridge expects 1-critical slicers with exactly 2 filtration parameters.");
+      }
+      input.filtration_values[i] = {checked_provider_double(filtrations[i](0, 0), encoding),
+                                    checked_provider_double(filtrations[i](0, 1), encoding)};
     }
-
-    if (filtrations[i].num_parameters() != 2 || filtrations[i].num_generators() != 1) {
-      throw std::invalid_argument(
-          "2pac contiguous bridge expects 1-critical contiguous slicers with exactly 2 filtration parameters.");
-    }
-    input.filtration_values[i] = std::make_pair(filtrations[i](0, 0), filtrations[i](0, 1));
-  }
-
-  return input;
+    return input;
+  });
 }
 
 template <typename index_type>
@@ -503,7 +511,8 @@ inline twopac_raw_result compute_twopac_minpres_raw(const twopac_interface_input
                                                     bool use_clearing,
                                                     bool verbose_output,
                                                     bool capture_generators,
-                                                    twopac_minpres_algorithm algorithm) {
+                                                    twopac_minpres_algorithm algorithm,
+                                                    bool reduced_h0 = true) {
   std::lock_guard<std::mutex> lock(twopac_interface_mutex());
   timing_mute_guard timing_guard(verbose_output);
 
@@ -524,8 +533,8 @@ inline twopac_raw_result compute_twopac_minpres_raw(const twopac_interface_input
     complex = std::make_shared<TransposeComplex>(std::move(complex));
     // The 2pac cohomology theorem assumes finite-total-dimension homology. Cone
     // both axes at infinity so raw finite filtrations satisfy that assumption.
-    complex = std::make_shared<Cone>(std::move(complex), 1);
-    complex = std::make_shared<Cone>(std::move(complex), 0);
+    complex = std::make_shared<Cone>(std::move(complex), 1, reduced_h0);
+    complex = std::make_shared<Cone>(std::move(complex), 0, reduced_h0);
     if (use_chunk) {
       complex = std::make_shared<Chunk>(std::move(complex), static_cast<uint>(degree + 1));
     }
@@ -546,7 +555,7 @@ inline twopac_raw_result compute_twopac_minpres_raw(const twopac_interface_input
     twopac_resolution_t resolution;
     for (int dim = 0; dim <= degree; ++dim) {
       const bool want_generators = dim == degree;
-      resolution = homology_step(std::move(chunked[dim]), cycles, want_generators ? &generators : nullptr);
+      resolution = homology_step(std::move(chunked[dim]), cycles, want_generators ? &generators : nullptr, reduced_h0);
     }
     out.resolution = std::move(resolution);
     out.generators = std::move(generators);
@@ -563,7 +572,7 @@ inline twopac_raw_result compute_twopac_minpres_raw(const twopac_interface_input
   std::optional<GradedMatrix> generators;
   for (int dim = 0; dim <= degree; ++dim) {
     const bool want_generators = capture_generators && dim == degree;
-    resolution = homology_step(complex->next_matrix(), cycles, want_generators ? &generators : nullptr);
+    resolution = homology_step(complex->next_matrix(), cycles, want_generators ? &generators : nullptr, reduced_h0);
   }
 
   twopac_raw_result out{std::move(resolution), std::move(generators), {}};
@@ -620,23 +629,22 @@ twopac_minpres_with_generators_output<index_type> twopac_minpres_with_generators
 }
 
 #if !MULTIPERS_DISABLE_2PAC_INTERFACE
-template <typename contiguous_slicer_type>
-inline contiguous_f64_complex twopac_minpres_contiguous_interface(contiguous_slicer_type& input,
-                                                                  int degree,
-                                                                  bool full_resolution,
-                                                                  bool use_chunk,
-                                                                  bool use_clearing,
-                                                                  bool verbose_output,
-                                                                  twopac_minpres_algorithm algorithm) {
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex twopac_minpres_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer& input,
+    int degree,
+    bool full_resolution,
+    bool use_chunk,
+    bool use_clearing,
+    bool verbose_output,
+    twopac_minpres_algorithm algorithm) {
   auto converted_input = twopac_detail::convert_contiguous_slicer_to_input<int>(input);
   auto out = twopac_minpres_interface<int>(
       converted_input, degree, full_resolution, use_chunk, use_clearing, verbose_output, algorithm);
   return build_contiguous_f64_slicer_from_output<int>(out.filtration_values, out.boundaries, out.dimensions);
 }
 
-template <typename contiguous_slicer_type>
-inline std::pair<contiguous_f64_complex, twopac_generator_matrix_output<int>>
-twopac_minpres_with_generators_contiguous_interface(contiguous_slicer_type& input,
+inline std::pair<Gudhi::multi_persistence::Multi_parameter_filtered_complex, twopac_generator_matrix_output<int>>
+twopac_minpres_with_generators_contiguous_interface(const Gudhi::multi_persistence::Slicer& input,
                                                     int degree,
                                                     bool full_resolution,
                                                     bool use_chunk,
@@ -677,32 +685,31 @@ twopac_interface_output<index_type> twopac_minpres_interface(const twopac_interf
 }
 
 template <typename index_type>
-twopac_minpres_with_generators_output<index_type>
-twopac_minpres_with_generators_interface(const twopac_interface_input<index_type>&,
-                                         int,
-                                         bool,
-                                         bool,
-                                         bool,
-                                         bool,
-                                         twopac_minpres_algorithm) {
+twopac_minpres_with_generators_output<index_type> twopac_minpres_with_generators_interface(
+    const twopac_interface_input<index_type>&,
+    int,
+    bool,
+    bool,
+    bool,
+    bool,
+    twopac_minpres_algorithm) {
   throw_twopac_interface_unavailable();
 }
 
 #if !MULTIPERS_DISABLE_2PAC_INTERFACE
-template <typename contiguous_slicer_type>
-inline contiguous_f64_complex twopac_minpres_contiguous_interface(contiguous_slicer_type&,
-                                                                  int,
-                                                                  bool,
-                                                                  bool,
-                                                                  bool,
-                                                                  bool,
-                                                                  twopac_minpres_algorithm) {
+inline Gudhi::multi_persistence::Multi_parameter_filtered_complex twopac_minpres_contiguous_interface(
+    const Gudhi::multi_persistence::Slicer&,
+    int,
+    bool,
+    bool,
+    bool,
+    bool,
+    twopac_minpres_algorithm) {
   throw_twopac_interface_unavailable();
 }
 
-template <typename contiguous_slicer_type>
-inline std::pair<contiguous_f64_complex, twopac_generator_matrix_output<int>>
-twopac_minpres_with_generators_contiguous_interface(contiguous_slicer_type&,
+inline std::pair<Gudhi::multi_persistence::Multi_parameter_filtered_complex, twopac_generator_matrix_output<int>>
+twopac_minpres_with_generators_contiguous_interface(const Gudhi::multi_persistence::Slicer&,
                                                     int,
                                                     bool,
                                                     bool,
