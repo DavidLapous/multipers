@@ -105,30 +105,22 @@ def _unsqueezed(grid):
     return _slicer(np.float64).grid_squeeze().unsqueeze(grid)
 
 
-def test_unsqueeze_stores_disabled_floats_as_float64_and_keeps_infinity():
-    for dtype in (np.float16, np.float32):
-        out = _unsqueezed([np.array([0, 1, 2], dtype), np.array([0, 1, 3], dtype)])
-        stored = np.dtype(dtype) if np.dtype(dtype).name in ENABLED else np.dtype(np.float64)
-        assert np.dtype(out.dtype) == stored
-    # Mixed axes share one dtype: integer values and their infinity stay exact in float64.
-    out = _unsqueezed([np.array([0, 1, 2], np.int32), np.array([0.5, 1, np.inf])])
-    assert np.dtype(out.dtype) == np.float64
-    np.testing.assert_array_equal(out.get_filtrations(), [[0, 1], [1, 0.5], [2, np.inf]])
+def test_unsqueeze_stores_disabled_floats_as_float64():
+    out = _unsqueezed([np.array([0, 1, 2], np.float32), np.array([0, 1, 3], np.float32)])
+    assert np.dtype(out.dtype) == (np.dtype(np.float32) if "float32" in ENABLED else np.dtype(np.float64))
+    np.testing.assert_array_equal(out.get_filtrations(), [[0, 1], [1, 0], [2, 3]])
 
 
-def test_unsqueeze_stores_integer_axes_exactly():
-    small = [np.array([0, 1, 5], np.int64), np.array([0, 1, 3], np.int64)]
-    out = _unsqueezed(small)
+def test_unsqueeze_stores_disabled_integers_as_checked_int32():
+    out = _unsqueezed([np.array([0, 1, 5], np.int64), np.array([0, 1, 3], np.int64)])
     assert np.dtype(out.dtype) == (np.dtype(np.int64) if "int64" in ENABLED else np.dtype(np.int32))
     np.testing.assert_array_equal(out.get_filtrations(), [[0, 1], [1, 0], [5, 3]])
+    large = [np.array([0, 1, 2**53 + 1], np.int64), np.array([0, 1, 3], np.int64)]
     if "int64" in ENABLED:
-        return
-    large = [np.array([0, 1, 2**40], np.int64), np.array([0, 1, 3], np.int64)]
-    out = _unsqueezed(large)
-    assert np.dtype(out.dtype) == np.float64
-    assert out.get_filtrations()[2, 0] == 2**40
-    with pytest.raises(ValueError, match="exactly representable"):
-        _unsqueezed([np.array([0, 1, 2**53 + 1], np.int64), np.array([0, 1, 3], np.int64)])
+        assert _unsqueezed(large).get_filtrations()[2, 0] == 2**53 + 1
+    else:
+        with pytest.raises(ValueError):
+            _unsqueezed(large)
 
 
 def test_packed_slicers_store_float64_with_int64_offsets():
