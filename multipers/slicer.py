@@ -20,6 +20,7 @@ import multipers.array_api.numpy as npapi
 from multipers.grids import (
     _grid_normalization_box,
     _normalization_box,
+    _inf_value,
     _normalize_grid,
     compute_grid,
     evaluate_in_grid,
@@ -111,24 +112,32 @@ def _get_filtrations(
     if unsqueeze and not self.is_squeezed:
         raise ValueError(f"Already unsqueezed. Got {unsqueeze=}")
 
-    out = self._get_filtrations_impl(raw=raw, view=view, packed=packed)
     if not unsqueeze:
-        return out
-
+        return self._get_filtrations_impl(raw=raw, view=view, packed=packed)
     grid = self.filtration_grid
-    grid_size = np.array([len(g) for g in grid], dtype=np.int32)
-    if self.is_kcritical:
-        return [
-            evaluate_in_grid(
-                np.asarray(current, dtype=np.int32).clip(None, grid_size - 1), grid
-            )
-            for current in out
-        ]
-    if len(out) == 0:
-        out = np.asarray(out).reshape(0, len(grid))
-    return evaluate_in_grid(
-        np.asarray(out, dtype=np.int32).clip(None, grid_size - 1), grid
-    )
+    indexed = self._grade_encoding == "indexed"
+    if not self.is_kcritical:
+        return _grid_values(self._get_filtrations_impl(), grid, indexed)
+    indptr, codes = self._get_filtrations_impl(packed=True)
+    values = _grid_values(codes, grid, indexed)
+    return [values[start:stop] for start, stop in zip(indptr[:-1], indptr[1:])]
+
+
+def _grid_values(codes, grid, indexed=False):
+    """Grid values of squeezed codes, axis by axis. Codes past their axis (its length, the dtype maximum or +inf)
+    are +inf and negative codes (the dtype minimum or -inf) are -inf; indexed storage reserves -1 and -2 for them."""
+    codes = np.asarray(codes).reshape(len(codes), len(grid))  # an empty slicer has no parameters
+    above = codes >= np.asarray([len(g) for g in grid])
+    below = codes < 0
+    if indexed:
+        above |= codes == -2
+        below = codes == -1
+    out = evaluate_in_grid(np.where(above | below, 0, codes).astype(np.int32), grid)
+    api = api_from_tensor(out)
+    inf = _inf_value(out)
+    out = api.set_at(out, np.nonzero(above), inf)
+    # -inf, or the minimum of an integer grid dtype (its maximum stands for +inf).
+    return api.set_at(out, np.nonzero(below), -inf - 1)
 
 
 def _compute_persistence(

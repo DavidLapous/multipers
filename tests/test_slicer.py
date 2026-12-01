@@ -463,6 +463,62 @@ def test_get_filtrations_unsqueeze_multicritical():
         assert np.allclose(got, expected)
 
 
+def test_get_filtrations_unsqueeze_decodes_infinite_codes_per_axis():
+    inf, imax, imin = np.inf, np.iinfo(np.int32).max, np.iinfo(np.int32).min
+    vertices = ([[]] * 4, np.zeros(4, dtype=np.int32))
+    # Axes of lengths 2 and 3: a code past its axis (its length or the int32 maximum) is +inf, the minimum -inf.
+    grid = (np.array([0.5, 1.5]), np.array([1.0, 2.0, 3.0]))
+    codes = mp.Slicer(return_type_only=True, dtype=np.int32)(
+        *vertices, np.array([[1, 2], [2, 0], [0, 3], [imax, imin]], dtype=np.int32)
+    )
+    codes.filtration_grid = grid
+    np.testing.assert_array_equal(
+        codes.get_filtrations(unsqueeze=True),
+        [[1.5, 3.0], [inf, 1.0], [0.5, inf], [inf, -inf]],
+    )
+    # Float codes follow the physical +-inf convention.
+    floats = mp.Slicer(return_type_only=True, dtype=np.float64)(
+        *vertices, np.array([[1, 2], [2, 0], [0, 3], [inf, -inf]], dtype=np.float64)
+    )
+    floats.filtration_grid = grid
+    np.testing.assert_array_equal(
+        floats.get_filtrations(unsqueeze=True), codes.get_filtrations(unsqueeze=True)
+    )
+    # Coarsening past the grid writes the axis length, which `unsqueeze` also reads as +inf.
+    physical = mp.Slicer(return_type_only=True, dtype=np.float64)(
+        *vertices, np.array([[1, 2], [2, 0], [0, 3], [inf, 0]], dtype=np.float64)
+    )
+    squeezed = physical.grid_squeeze(([0.0, 1.0], [0.0, 1.0, 2.0]))
+    np.testing.assert_array_equal(squeezed.get_filtrations(), [[1, 2], [2, 0], [0, 3], [2, 0]])
+    got = squeezed.get_filtrations(unsqueeze=True)
+    np.testing.assert_array_equal(got, [[1.0, 2.0], [inf, 0.0], [0.0, inf], [inf, 0.0]])
+    np.testing.assert_array_equal(got, squeezed.unsqueeze().get_filtrations())
+
+
+def test_get_filtrations_unsqueeze_keeps_degree_rips_absent_radius_infinite():
+    inf = np.inf
+    st = mp.filtrations.DegreeRips(
+        points=np.array([[0.0], [1.0], [3.0]]), ks=[0, 1, 2, 4], threshold_radius=2.0
+    )
+    slicer = mp.Slicer(st)
+    assert slicer.is_squeezed and slicer.is_kcritical
+    # No simplex has four incident edges: the degree-4 generators keep the radius sentinel (the axis length 3).
+    _, codes = slicer.get_filtrations(packed=True)
+    assert np.any(np.asarray(codes)[:, 0] == 3)
+    got = slicer.get_filtrations(unsqueeze=True)
+    expected = [
+        [[0, 0], [1, -1], [inf, -4]],
+        [[0, 0], [1, -1], [2, -2], [inf, -4]],
+        [[0, 0], [2, -1], [inf, -4]],
+        [[1, -1], [inf, -4]],
+        [[2, -1], [inf, -4]],
+    ]
+    assert len(got) == len(expected)
+    for cell, unsqueezed, value in zip(got, slicer.unsqueeze().get_filtrations(), expected):
+        np.testing.assert_array_equal(cell, value)
+        np.testing.assert_array_equal(cell, unsqueezed)
+
+
 @pytest.mark.skipif(
     not fd_flag or not mpfree_flag,
     reason="Skipped function_delaunay/minpres test because the backend is unavailable.",
