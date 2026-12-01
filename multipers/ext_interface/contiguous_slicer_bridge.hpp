@@ -164,8 +164,7 @@ class grade_rows_view {
 };
 
 template <typename Func>
-decltype(auto) dispatch_slicer_grades(const Gudhi::multi_persistence::Slicer& slicer, Func&& func) {
-  const auto view = slicer.grade_view();
+decltype(auto) dispatch_slicer_grades(Gudhi::multi_persistence::Grade_view view, Func&& func) {
   using Gudhi::multi_persistence::Grade_scalar;
   switch (view.scalar) {
     case Grade_scalar::Int32:
@@ -178,6 +177,11 @@ decltype(auto) dispatch_slicer_grades(const Gudhi::multi_persistence::Slicer& sl
       return std::forward<Func>(func).template operator()<double>(grade_rows_view<double>(view));
   }
   throw std::invalid_argument("Unsupported grade scalar.");
+}
+
+template <typename Func>
+decltype(auto) dispatch_slicer_grades(const Gudhi::multi_persistence::Slicer& slicer, Func&& func) {
+  return dispatch_slicer_grades(slicer.grade_view(), std::forward<Func>(func));
 }
 
 struct packed_morphism_columns {

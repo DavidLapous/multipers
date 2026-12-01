@@ -69,11 +69,14 @@ nb::object graph_mph0_minimal_presentation(const nb::handle& slicer,
     if (num_parameters != 2 && !(descriptor.is_kcritical && indexed && num_parameters == 0)) {
       throw std::invalid_argument("graph requires exactly two filtration parameters");
     }
-    return multipers::dispatch_slicer_grades(source, [&]<typename Value>(const auto& filtrations) -> nb::object {
+    // Shares the immutable payload owners: replacing `source` in place cannot free them while unlocked.
+    const Gudhi::multi_persistence::Slicer::Complex snapshot = source.get_filtered_complex();
+    const auto topology = snapshot.topology_view();
+    const auto grade_view = snapshot.grade_view();
+    return multipers::dispatch_slicer_grades(grade_view, [&]<typename Value>(const auto& filtrations) -> nb::object {
       using Output_value = std::conditional_t<std::is_same_v<Value, std::int32_t>, std::int32_t, double>;
       auto complex = [&] {
         nb::gil_scoped_release release;
-        const auto topology = source.topology_view();
         const auto dimensions = topology.dimensions;
         if (filtrations.size() != dimensions.size()) {
           throw std::invalid_argument("graph requires one boundary and lifetime row per source cell");
@@ -83,7 +86,7 @@ nb::object graph_mph0_minimal_presentation(const nb::handle& slicer,
             degree,
             [&](std::size_t generator) { return dimensions[generator]; },
             [&](std::size_t generator) {
-              return source.get_boundary(static_cast<Gudhi::multi_persistence::Cell_id>(generator));
+              return topology.boundary(static_cast<Gudhi::multi_persistence::Cell_id>(generator));
             },
             [&](std::size_t generator) -> std::size_t {
               const auto filtration = filtrations[generator];
