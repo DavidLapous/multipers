@@ -704,7 +704,7 @@ def _minpres(
     self,
     degree=-1,
     degrees=None,
-    backend="mpfree",
+    backend=None,
     force=True,
     auto_clean=True,
     full_resolution=True,

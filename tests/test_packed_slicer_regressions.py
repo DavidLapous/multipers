@@ -93,3 +93,26 @@ def test_unsqueezing_onto_unsigned_grid_axes():
     sentinels = mp.Slicer(return_type_only=True, dtype=np.int32)([[], [], [0, 1]], [0, 0, 1], [[0, 1], [-1, 0], [2, 3]])
     sentinels.filtration_grid = slicer.filtration_grid
     assert sentinels.get_filtrations(unsqueeze=True).tolist() == [[3, 4], [0, 2], [7, 255]]
+
+
+def test_minpres_default_selects_graph_for_multicritical_h0():
+    slicer = mp.Slicer(return_type_only=True, kcritical=True, dtype=np.float64)(
+        [[], [], [0, 1]], [0, 0, 1], [[[0.0, 1.0], [1.0, 0.0]], [[0.0, 0.0]], [[1.0, 1.0], [2.0, 0.0]]]
+    )
+    assert slicer.minpres(degree=0) == mp.ops.minimal_presentation(slicer, degree=0, backend="graph")
+    with pytest.raises(ValueError, match="1-critical"):
+        slicer.minpres(degree=0, backend="mpfree")
+
+
+def test_graphcode_minimizes_general_presentations_with_mpfree():
+    from multipers import _graphcode_interface
+
+    if not _graphcode_interface.available():
+        pytest.skip("graphcode backend unavailable")
+    presentation = mp.Slicer(return_type_only=True, dtype=np.float64)(
+        [[], [], [0]], [0, 0, 1], [[0.0, 0.0], [3.0, 3.0], [1.0, 0.0]]
+    )
+    presentation.minpres_degree = 0
+    squeezed = presentation.grid_squeeze(([2, 3, 4], [2, 3, 4]))
+    assert squeezed.is_pres and not squeezed.is_minpres  # A one-generator relation is not a graph edge.
+    assert isinstance(mp.invariants.graphcode(squeezed), dict)

@@ -536,6 +536,7 @@ def skyscraper_invariant(
     if box.shape != (2, 2) or not np.all(np.isfinite(box)) or np.any(box[0] >= box[1]):
         raise ValueError("box must be a finite nonempty rectangle with shape (2, 2).")
     kwargs = {} if minpres_kwargs is None else dict(minpres_kwargs)
+    kwargs.setdefault("backend", "mpfree")  # Graph does not reduce general presentations.
     if kwargs.pop("full_resolution", False):
         _mp_logs.warn_superfluous_computation(
             "skyscraper_invariant ignores `full_resolution=True`; only a minimal presentation is needed."

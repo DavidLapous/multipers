@@ -510,7 +510,7 @@ def graphcode(
             raise ValueError("Cannot change degree of an existing presentation slicer.")
 
     if not slicer.is_minpres:
-        slicer = slicer.minpres(degree=degree, full_resolution=False)
+        slicer = slicer.minpres(degree=degree, full_resolution=False, backend="mpfree")
 
     _graphcode_interface.require()
 
