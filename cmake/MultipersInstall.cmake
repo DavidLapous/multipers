@@ -39,6 +39,11 @@ if(WIN32 AND DEFINED MULTIPERS_WINDOWS_RUNTIME_DEP_SET)
       DIRECTORIES ${MULTIPERS_WINDOWS_RUNTIME_DEP_DIRECTORIES}
     )
   endif()
+  install(CODE [[
+    if(POLICY CMP0207)
+      cmake_policy(SET CMP0207 NEW)
+    endif()
+  ]])
   install(
     RUNTIME_DEPENDENCY_SET ${MULTIPERS_WINDOWS_RUNTIME_DEP_SET}
     ${_multipers_runtime_dependency_install_args}
