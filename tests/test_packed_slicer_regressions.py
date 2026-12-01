@@ -1,8 +1,16 @@
 import threading
 
 import numpy as np
+import pytest
 
 import multipers as mp
+
+
+def _tree(dtype):
+    st = mp.SimplexTreeMulti(num_parameters=2, dtype=dtype)
+    for simplex, grade in [([0], [0, 1]), ([1], [1, 0]), ([0, 1], [2, 3]), ([2], [1, 1]), ([1, 2], [3, 2])]:
+        st.insert(simplex, grade)
+    return st
 
 
 def _graph_slicer(scale=1.0, n=4000, m=12000):
@@ -42,3 +50,46 @@ def test_graph_h0_reads_a_snapshot_while_the_slicer_is_replaced():
         stop.set()
         thread.join()
     assert all(out == references[0] or out == references[1] for out in results)
+
+
+def test_squeezed_one_critical_line_queries_decode_float_codes():
+    ctor = mp.Slicer(return_type_only=True, dtype=np.float64)
+    boundaries, dimensions = [[], [], [], [0, 1], [1, 2]], [0, 0, 0, 1, 1]
+    grid = (np.array([0.0, 1.0, 2.0]), np.array([0.0, 1.5, 3.0]))
+    # Per axis: code == len(axis) is +inf and a negative code is -inf.
+    squeezed = ctor(boundaries, dimensions, [[0, 1], [1, 0], [-1, 2], [2, 2], [1, 3]])
+    squeezed.filtration_grid = grid
+    expected = ctor(boundaries, dimensions, [[0, 1.5], [1, 0], [-np.inf, 3], [2, 3], [1, np.inf]])
+    for basepoint, direction in [([0.0, 0.0], [1.0, 1.0]), ([0.0, -1.0], [1.0, 2.0])]:
+        got = squeezed.persistence_on_line(basepoint, direction)
+        ref = expected.persistence_on_line(basepoint, direction)
+        assert all(np.array_equal(a, b) for a, b in zip(got, ref))
+    from_tree = mp.Slicer(_tree(np.float64).grid_squeeze(strategy="exact"))
+    assert np.dtype(from_tree.dtype) == np.float64
+    got = from_tree.persistence_on_line([0.0, 0.0], [1.0, 1.0])
+    ref = mp.Slicer(_tree(np.float64)).persistence_on_line([0.0, 0.0], [1.0, 1.0])
+    assert all(np.array_equal(a, b) for a, b in zip(got, ref))
+
+
+def test_squeezed_line_queries_keep_grid_gradients():
+    torch = pytest.importorskip("torch")
+    ctor = mp.Slicer(return_type_only=True, dtype=np.float64)
+    boundaries, dimensions, codes = [[], [], [0, 1]], [0, 0, 1], [[0, 1], [1, 0], [2, 2]]
+    gradients = []
+    for coded in (ctor(boundaries, dimensions, codes), ctor(boundaries, dimensions, codes).astype(dtype=np.int32)):
+        grid = tuple(torch.tensor([0.0, 1.0, 2.0], dtype=torch.float64, requires_grad=True) for _ in range(2))
+        coded.filtration_grid = grid
+        bars = coded.persistence_on_line([0.0, 0.0], [1.0, 1.0])
+        sum(b[torch.isfinite(b)].sum() for b in bars).backward()
+        gradients.append([axis.grad.clone() for axis in grid])
+    assert all(torch.equal(a, b) for a, b in zip(*gradients))
+    assert any(axis.any() for axis in gradients[0])
+
+
+def test_unsqueezing_onto_unsigned_grid_axes():
+    slicer = mp.Slicer(return_type_only=True, dtype=np.int32)([[], [], [0, 1]], [0, 0, 1], [[0, 1], [1, 0], [2, 2]])
+    slicer.filtration_grid = (np.array([3, 5, 7], dtype=np.uint8), np.array([2, 4, 9], dtype=np.uint8))
+    assert slicer.get_filtrations(unsqueeze=True).tolist() == [[3, 4], [5, 2], [7, 9]]
+    sentinels = mp.Slicer(return_type_only=True, dtype=np.int32)([[], [], [0, 1]], [0, 0, 1], [[0, 1], [-1, 0], [2, 3]])
+    sentinels.filtration_grid = slicer.filtration_grid
+    assert sentinels.get_filtrations(unsqueeze=True).tolist() == [[3, 4], [0, 2], [7, 255]]

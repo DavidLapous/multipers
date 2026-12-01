@@ -137,7 +137,8 @@ def _grid_values(codes, grid, indexed=False):
     inf = _inf_value(out)
     out = api.set_at(out, np.nonzero(above), inf)
     # -inf, or the minimum of an integer grid dtype (its maximum stands for +inf).
-    return api.set_at(out, np.nonzero(below), -inf - 1)
+    lower = -inf if api.is_float(out) else api.backend.iinfo(out.dtype).min
+    return api.set_at(out, np.nonzero(below), lower)
 
 
 def _compute_persistence(
@@ -383,8 +384,8 @@ def _persistence_on_lines(
             api = api_from_tensors(basepoints, *self.filtration_grid)
         basepoints, directions = _bp_dir_to_2d(basepoints, directions, api)
 
-        coordinate_inf = [len(axis) for axis in self.filtration_grid]
         if self.is_kcritical:
+            coordinate_inf = [len(axis) for axis in self.filtration_grid]
             filtration_indptr, points = self.get_filtrations(packed=True)
             if np.any(filtration_indptr[1:] == filtration_indptr[:-1]):
                 raise ValueError("Multicritical generators must have a critical grade.")
@@ -404,10 +405,10 @@ def _persistence_on_lines(
                 full,
                 ignore_infinite_filtration_values,
             )
-        fil = evaluate_in_grid(
-            np.asarray(self.get_filtrations()),
+        fil = _grid_values(
+            self.get_filtrations(),
             self.filtration_grid,
-            input_inf_value=coordinate_inf,
+            self._grade_encoding == "indexed",
         )
         return _coordinate_persistence_on_lines(
             self,
