@@ -133,3 +133,24 @@ def test_packed_constructor_keywords_accept_accelerator_buffers():
     names = ("boundary_indptr", "boundary_flat", "generator_dimensions", "grades_flat")
     assert ctor(**dict(zip(names, buffers))) == ctor(*buffers)
     assert all(buffer.device.type == device for buffer in buffers)
+
+
+class _CountingGrid(list):
+    iterations = 0
+
+    def __iter__(self):
+        self.iterations += 1
+        return super().__iter__()
+
+
+def test_slicer_copies_share_the_validated_grid():
+    slicer = mp.Slicer(return_type_only=True, dtype=np.int32)([[], [], [0, 1]], [0, 0, 1], [[0, 1], [1, 0], [2, 2]])
+    grid = _CountingGrid([np.array([0.0, 1.0, 2.0]), np.array([0.0, 1.0, 2.0])])
+    slicer.filtration_grid = grid
+    validated = grid.iterations
+    copies = [slicer.copy(), mp.Slicer(slicer)]
+    assert all(copy.filtration_grid is grid for copy in copies)
+    assert grid.iterations == validated
+    with pytest.raises(TypeError, match="increasing"):
+        copies[0].filtration_grid = (np.array([1.0, 0.0]), np.array([0.0, 1.0]))
+    assert copies[0].filtration_grid is grid

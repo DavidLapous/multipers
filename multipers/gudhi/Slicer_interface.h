@@ -312,8 +312,12 @@ inline void initialize_metadata(nb::handle object, const Runtime_config& config)
 }
 
 inline void copy_metadata(nb::handle source, nb::handle target) {
-  for (const char* name :
-       {"filtration_grid", "_filtration_container", "_pres_degree", "_is_minpres", "_is_minres", "_generator_basis"})
+  // A Slicer's backing grid was validated on assignment: share it. Other sources go through the checked setter.
+  if (nb::hasattr(source, "_filtration_grid"))
+    target.attr("_filtration_grid") = source.attr("_filtration_grid");
+  else if (nb::hasattr(source, "filtration_grid"))
+    target.attr("filtration_grid") = source.attr("filtration_grid");
+  for (const char* name : {"_filtration_container", "_pres_degree", "_is_minpres", "_is_minres", "_generator_basis"})
     if (nb::hasattr(source, name)) target.attr(name) = source.attr(name);
 }
 
