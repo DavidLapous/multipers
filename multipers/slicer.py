@@ -948,6 +948,9 @@ def _install_python_api():
             "generator_maps",
             "generator_dimensions",
             "filtration_values",
+            "boundary_indptr",
+            "boundary_flat",
+            "grades_flat",
         )
 
         def __init__(self, *args, **kwargs):

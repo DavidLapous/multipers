@@ -116,3 +116,20 @@ def test_graphcode_minimizes_general_presentations_with_mpfree():
     squeezed = presentation.grid_squeeze(([2, 3, 4], [2, 3, 4]))
     assert squeezed.is_pres and not squeezed.is_minpres  # A one-generator relation is not a graph edge.
     assert isinstance(mp.invariants.graphcode(squeezed), dict)
+
+
+def test_packed_constructor_keywords_accept_accelerator_buffers():
+    torch = pytest.importorskip("torch")
+    device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else None
+    if device is None:
+        pytest.skip("No accelerator device.")
+    buffers = (
+        torch.tensor([0, 0, 0, 2], dtype=torch.int64, device=device),
+        torch.tensor([0, 1], dtype=torch.int32, device=device),
+        torch.tensor([0, 0, 1], dtype=torch.int32, device=device),
+        torch.tensor([[0.0, 1.0], [1.0, 0.0], [2.0, 2.0]], dtype=torch.float32, device=device),
+    )
+    ctor = mp.Slicer(return_type_only=True, dtype=np.float32)
+    names = ("boundary_indptr", "boundary_flat", "generator_dimensions", "grades_flat")
+    assert ctor(**dict(zip(names, buffers))) == ctor(*buffers)
+    assert all(buffer.device.type == device for buffer in buffers)
