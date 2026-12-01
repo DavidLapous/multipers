@@ -24,7 +24,7 @@ inline bool persistence_algebra_interface_available() { return false; }
 #include <utility>
 #include <vector>
 
-#include "contiguous_slicer_bridge.hpp"
+#include "slicer_grade_dispatch.hpp"
 
 namespace multipers {
 

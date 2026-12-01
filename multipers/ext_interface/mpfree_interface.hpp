@@ -72,26 +72,8 @@ mpfree_minpres_with_generators_output<index_type> mpfree_minpres_with_generators
 #if !MULTIPERS_DISABLE_MPFREE_INTERFACE
 #include "backend_log_policy.hpp"
 #include "contiguous_slicer_bridge.hpp"
-
-namespace multipers {
-
-inline Gudhi::multi_persistence::Multi_parameter_filtered_complex mpfree_minpres_contiguous_interface(
-    const Gudhi::multi_persistence::Slicer& input,
-    int degree,
-    bool full_resolution = true,
-    bool use_chunk = true,
-    bool use_clearing = false,
-    bool verbose_output = false);
-
-inline std::pair<Gudhi::multi_persistence::Multi_parameter_filtered_complex, mpfree_generator_matrix_output<int> >
-mpfree_minpres_with_generators_contiguous_interface(const Gudhi::multi_persistence::Slicer& input,
-                                                    int degree,
-                                                    bool full_resolution = true,
-                                                    bool use_chunk = false,
-                                                    bool use_clearing = false,
-                                                    bool verbose_output = false);
-
-}  // namespace multipers
+// The Slicer adapters of this raw interface are defined by Multipers' binding (_mpfree_interface.cpp), the only
+// reader of stored Slicer grades.
 #endif
 
 #if !MULTIPERS_DISABLE_MPFREE_INTERFACE && __has_include(<mpfree/mpfree.h>) && __has_include(<mpp_utils/Graded_matrix.h>)
@@ -760,38 +742,6 @@ inline mpfree_raw_result compute_mpfree_minpres_raw(const mpfree_interface_input
       capture_generators);
 }
 
-inline mpfree_raw_result compute_mpfree_minpres_raw_from_slicer(const Gudhi::multi_persistence::Slicer& slicer,
-                                                                int degree,
-                                                                bool use_chunk,
-                                                                bool use_clearing,
-                                                                bool verbose_output,
-                                                                bool capture_generators) {
-  const auto dimensions = slicer.get_dimensions();
-  const auto encoding = slicer.grade_view().encoding;
-  return dispatch_slicer_grades(slicer, [&]<typename T>(const auto& filtrations) {
-    for (std::size_t cell = 0; cell < filtrations.size(); ++cell) {
-      const auto filtration = filtrations[cell];
-      if (filtration.num_parameters() != 2 || filtration.num_generators() != 1) {
-        throw std::invalid_argument("mpfree bridge expects 1-critical slicers with exactly 2 filtration parameters.");
-      }
-    }
-    return compute_mpfree_minpres_raw(
-        dimensions,
-        filtrations.size(),
-        dimensions.size(),
-        [&](std::size_t cell) {
-          return std::make_pair(checked_provider_double(filtrations[cell](0, 0), encoding),
-                                checked_provider_double(filtrations[cell](0, 1), encoding));
-        },
-        [&](std::size_t cell) { return slicer.get_boundary(cell); },
-        degree,
-        use_chunk,
-        use_clearing,
-        verbose_output,
-        capture_generators);
-  });
-}
-
 template <typename index_type>
 inline mpfree_minpres_with_generators_output<index_type>
 convert_minpres_with_generators_to_output(mpfree_raw_result& raw, int degree, bool full_resolution) {
@@ -829,37 +779,6 @@ mpfree_minpres_with_generators_output<index_type> mpfree_minpres_with_generators
   return detail::convert_minpres_with_generators_to_output<index_type>(raw, degree, full_resolution);
 }
 
-#if !MULTIPERS_DISABLE_MPFREE_INTERFACE
-inline Gudhi::multi_persistence::Multi_parameter_filtered_complex mpfree_minpres_contiguous_interface(
-    const Gudhi::multi_persistence::Slicer& input,
-    int degree,
-    bool full_resolution,
-    bool use_chunk,
-    bool use_clearing,
-    bool verbose_output) {
-  auto raw =
-      detail::compute_mpfree_minpres_raw_from_slicer(input, degree, use_chunk, use_clearing, verbose_output, false);
-  auto out = detail::convert_minpres_to_output<int>(raw.min_rep, degree, full_resolution);
-  return build_contiguous_f64_slicer_from_output<int>(out.filtration_values, out.boundaries, out.dimensions);
-}
-
-inline std::pair<Gudhi::multi_persistence::Multi_parameter_filtered_complex, mpfree_generator_matrix_output<int> >
-mpfree_minpres_with_generators_contiguous_interface(const Gudhi::multi_persistence::Slicer& input,
-                                                    int degree,
-                                                    bool full_resolution,
-                                                    bool use_chunk,
-                                                    bool use_clearing,
-                                                    bool verbose_output) {
-  auto raw =
-      detail::compute_mpfree_minpres_raw_from_slicer(input, degree, use_chunk, use_clearing, verbose_output, true);
-  auto out = detail::convert_minpres_with_generators_to_output<int>(raw, degree, full_resolution);
-  return std::make_pair(build_contiguous_f64_slicer_from_output<int>(out.minimal_presentation.filtration_values,
-                                                                     out.minimal_presentation.boundaries,
-                                                                     out.minimal_presentation.dimensions),
-                        std::move(out.generator_matrix));
-}
-#endif
-
 #else
 
 template <typename index_type>
@@ -879,25 +798,6 @@ mpfree_minpres_with_generators_interface(const mpfree_interface_input<index_type
   throw std::runtime_error(
       "mpfree interface is not available at compile time. Install/checkout mpfree headers and rebuild.");
 }
-
-#if !MULTIPERS_DISABLE_MPFREE_INTERFACE
-inline Gudhi::multi_persistence::Multi_parameter_filtered_complex
-mpfree_minpres_contiguous_interface(const Gudhi::multi_persistence::Slicer&, int, bool, bool, bool, bool) {
-  throw std::runtime_error(
-      "mpfree interface is not available at compile time. Install/checkout mpfree headers and rebuild.");
-}
-
-inline std::pair<Gudhi::multi_persistence::Multi_parameter_filtered_complex, mpfree_generator_matrix_output<int> >
-mpfree_minpres_with_generators_contiguous_interface(const Gudhi::multi_persistence::Slicer&,
-                                                    int,
-                                                    bool,
-                                                    bool,
-                                                    bool,
-                                                    bool) {
-  throw std::runtime_error(
-      "mpfree interface is not available at compile time. Install/checkout mpfree headers and rebuild.");
-}
-#endif
 
 #endif
 

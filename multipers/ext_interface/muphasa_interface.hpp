@@ -38,7 +38,7 @@ muphasa_interface_output<index_type> muphasa_minpres_interface(const muphasa_int
 }  // namespace multipers
 
 #if !MULTIPERS_DISABLE_MUPHASA_INTERFACE
-#include "contiguous_slicer_bridge.hpp"
+#include "slicer_grade_dispatch.hpp"
 
 namespace multipers {
 

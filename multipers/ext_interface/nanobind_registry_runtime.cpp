@@ -6,6 +6,7 @@
 #include <stdexcept>
 
 #include "Slicer_interface.h"
+#include "ext_interface/slicer_grade_dispatch.hpp"
 
 namespace nb = nanobind;
 

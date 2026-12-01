@@ -65,16 +65,8 @@ std::vector<multi_critical_interface_output<index_type> > multi_critical_minpres
 
 #if !MULTIPERS_DISABLE_MULTI_CRITICAL_INTERFACE && !MULTIPERS_MULTI_CRITICAL_NATIVE_ONLY
 #include "contiguous_slicer_bridge.hpp"
-
-namespace multipers {
-
-inline Gudhi::multi_persistence::Multi_parameter_filtered_complex multi_critical_resolution_contiguous_interface(
-    const Gudhi::multi_persistence::Slicer& input,
-    bool use_logpath = true,
-    bool use_multi_chunk = true,
-    bool verbose_output = false);
-
-}  // namespace multipers
+// The Slicer adapter of this raw interface is defined by Multipers' binding (_multi_critical_interface.cpp), the
+// only reader of stored Slicer grades.
 #endif
 
 #if !MULTIPERS_DISABLE_MULTI_CRITICAL_INTERFACE && __has_include(<multi_critical/free_resolution.h>) && \
@@ -420,38 +412,6 @@ inline std::vector<Graded_matrix> compute_free_resolution_matrices(
   return matrices;
 }
 
-#if !MULTIPERS_MULTI_CRITICAL_NATIVE_ONLY
-inline multi_critical_interface_input<int> multi_critical_input_from_kcontiguous_slicer(
-    const Gudhi::multi_persistence::Slicer& slicer) {
-  const auto dimensions = slicer.get_dimensions();
-  const auto encoding = slicer.grade_view().encoding;
-  return dispatch_slicer_grades(slicer, [&]<typename T>(const auto& filtrations) {
-    multi_critical_interface_input<int> input;
-    input.dimensions.assign(dimensions.begin(), dimensions.end());
-    input.boundaries.resize(dimensions.size());
-    input.filtration_values.resize(dimensions.size());
-    for (std::size_t i = 0; i < dimensions.size(); ++i) {
-      const auto boundary = slicer.get_boundary(i);
-      input.boundaries[i].reserve(boundary.size());
-      for (const auto idx : boundary) input.boundaries[i].push_back(static_cast<int>(idx));
-      const auto filtration = filtrations[i];
-      if (filtration.num_parameters() != 2) {
-        throw std::invalid_argument("multi_critical bridge expects bifiltration values with 2 parameters.");
-      }
-      if (filtration.num_generators() == 0) {
-        throw std::invalid_argument("multi_critical bridge expects at least one grade per generator.");
-      }
-      input.filtration_values[i].reserve(filtration.num_generators());
-      for (std::size_t g = 0; g < filtration.num_generators(); ++g) {
-        input.filtration_values[i].emplace_back(checked_provider_double(filtration(g, 0), encoding),
-                                                checked_provider_double(filtration(g, 1), encoding));
-      }
-    }
-    return input;
-  });
-}
-#endif
-
 }  // namespace multi_critical_detail
 
 template <typename index_type>
@@ -476,18 +436,6 @@ multi_critical_interface_output<index_type> multi_critical_resolution_interface(
   std::vector<multi_critical_detail::Graded_matrix> shifted_matrices(matrices.begin(), matrices.end() - 1);
   return multi_critical_detail::convert_chain_complex<index_type>(shifted_matrices);
 }
-
-#if !MULTIPERS_DISABLE_MULTI_CRITICAL_INTERFACE && !MULTIPERS_MULTI_CRITICAL_NATIVE_ONLY
-inline Gudhi::multi_persistence::Multi_parameter_filtered_complex multi_critical_resolution_contiguous_interface(
-    const Gudhi::multi_persistence::Slicer& input,
-    bool use_logpath,
-    bool use_multi_chunk,
-    bool verbose_output) {
-  auto converted_input = multi_critical_detail::multi_critical_input_from_kcontiguous_slicer(input);
-  auto out = multi_critical_resolution_interface<int>(converted_input, use_logpath, use_multi_chunk, verbose_output);
-  return build_contiguous_f64_slicer_from_output<int>(out.filtration_values, out.boundaries, out.dimensions);
-}
-#endif
 
 template <typename index_type>
 multi_critical_interface_output<index_type> multi_critical_minpres_interface(
@@ -571,14 +519,6 @@ multi_critical_resolution_interface(const multi_critical_interface_input<index_t
   throw std::runtime_error(
       "multi_critical interface is not available at compile time. Install/checkout headers and rebuild.");
 }
-
-#if !MULTIPERS_DISABLE_MULTI_CRITICAL_INTERFACE && !MULTIPERS_MULTI_CRITICAL_NATIVE_ONLY
-inline Gudhi::multi_persistence::Multi_parameter_filtered_complex
-multi_critical_resolution_contiguous_interface(const Gudhi::multi_persistence::Slicer&, bool, bool, bool) {
-  throw std::runtime_error(
-      "multi_critical interface is not available at compile time. Install/checkout headers and rebuild.");
-}
-#endif
 
 template <typename index_type>
 multi_critical_interface_output<index_type>

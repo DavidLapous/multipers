@@ -13,8 +13,6 @@
 
 #include <gudhi/Slicer.h>
 
-#include "gudhi/stored_grade_dtypes.h"
-
 namespace multipers {
 
 template <typename T>
@@ -165,18 +163,7 @@ class grade_rows_view {
   Gudhi::multi_persistence::Grade_view grades_;
 };
 
-// Stored grades: only the enabled dtypes of this build are instantiated (see gudhi/stored_grade_dtypes.h).
-template <typename Func>
-decltype(auto) dispatch_slicer_grades(Gudhi::multi_persistence::Grade_view view, Func&& func) {
-  return multipers::stored_grades::dispatch(view.scalar, [&]<typename T>() -> decltype(auto) {
-    return std::forward<Func>(func).template operator()<T>(grade_rows_view<T>(view));
-  });
-}
-
-template <typename Func>
-decltype(auto) dispatch_slicer_grades(const Gudhi::multi_persistence::Slicer& slicer, Func&& func) {
-  return dispatch_slicer_grades(slicer.grade_view(), std::forward<Func>(func));
-}
+// dispatch_slicer_grades, over the stored grade dtypes of this build, is in slicer_grade_dispatch.hpp.
 
 struct packed_morphism_columns {
   const std::uint64_t* indptr = nullptr;

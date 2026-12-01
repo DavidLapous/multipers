@@ -11,7 +11,7 @@
 #include <vector>
 #include <nanobind/ndarray.h>
 
-#include "ext_interface/contiguous_slicer_bridge.hpp"
+#include "ext_interface/slicer_grade_dispatch.hpp"
 #include "ext_interface/nanobind_registry_helpers.hpp"
 #include "graph_mph0/graph_input.h"
 #include "graph_mph0/slicer_backend.h"

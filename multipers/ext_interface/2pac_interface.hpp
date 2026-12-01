@@ -73,7 +73,7 @@ twopac_minpres_with_generators_output<index_type> twopac_minpres_with_generators
 #endif
 
 #if !MULTIPERS_DISABLE_2PAC_INTERFACE
-#include "contiguous_slicer_bridge.hpp"
+#include "slicer_grade_dispatch.hpp"
 
 namespace multipers {
 

@@ -28,10 +28,43 @@ namespace nb = nanobind;
 using namespace nb::literals;
 
 #if !MULTIPERS_DISABLE_MULTI_CRITICAL_INTERFACE
+#include "ext_interface/slicer_grade_dispatch.hpp"
+
 namespace mpmc {
 
 using multipers::nanobind_utils::owned_array;
 using multipers::nanobind_utils::tuple_from_size;
+
+// The Slicer adapter of the raw multi_critical interface: only this binding reads stored Slicer grades.
+multipers::multi_critical_interface_input<int> multi_critical_input_from_kcontiguous_slicer(
+    const Gudhi::multi_persistence::Slicer& slicer) {
+  const auto dimensions = slicer.get_dimensions();
+  const auto encoding = slicer.grade_view().encoding;
+  return multipers::dispatch_slicer_grades(slicer, [&]<typename T>(const auto& filtrations) {
+    multipers::multi_critical_interface_input<int> input;
+    input.dimensions.assign(dimensions.begin(), dimensions.end());
+    input.boundaries.resize(dimensions.size());
+    input.filtration_values.resize(dimensions.size());
+    for (std::size_t i = 0; i < dimensions.size(); ++i) {
+      const auto boundary = slicer.get_boundary(i);
+      input.boundaries[i].reserve(boundary.size());
+      for (const auto idx : boundary) input.boundaries[i].push_back(static_cast<int>(idx));
+      const auto filtration = filtrations[i];
+      if (filtration.num_parameters() != 2) {
+        throw std::invalid_argument("multi_critical bridge expects bifiltration values with 2 parameters.");
+      }
+      if (filtration.num_generators() == 0) {
+        throw std::invalid_argument("multi_critical bridge expects at least one grade per generator.");
+      }
+      input.filtration_values[i].reserve(filtration.num_generators());
+      for (std::size_t g = 0; g < filtration.num_generators(); ++g) {
+        input.filtration_values[i].emplace_back(multipers::checked_provider_double(filtration(g, 0), encoding),
+                                                multipers::checked_provider_double(filtration(g, 1), encoding));
+      }
+    }
+    return input;
+  });
+}
 
 int normalize_target_pair_window_radius(int value) {
   if (value < 0) return 0;
@@ -444,7 +477,7 @@ NB_MODULE(_multi_critical_interface, m) {
           multipers::multi_critical_interface_output<int> out;
           {
             nb::gil_scoped_release release;
-            auto input = multipers::multi_critical_detail::multi_critical_input_from_kcontiguous_slicer(input_slicer);
+            auto input = mpmc::multi_critical_input_from_kcontiguous_slicer(input_slicer);
             out = multipers::multi_critical_resolution_interface<int>(input, use_logpath, true, verbose);
           }
           return mpmc::output_to_slicer(slicer, out, false, -1, kcritical);
@@ -453,7 +486,7 @@ NB_MODULE(_multi_critical_interface, m) {
           std::vector<multipers::multi_critical_interface_output<int>> outs;
           {
             nb::gil_scoped_release release;
-            auto input = multipers::multi_critical_detail::multi_critical_input_from_kcontiguous_slicer(input_slicer);
+            auto input = mpmc::multi_critical_input_from_kcontiguous_slicer(input_slicer);
             outs = multipers::multi_critical_minpres_all_interface<int>(input, use_logpath, true, verbose, swedish);
           }
           return nb::object(mpmc::tuple_from_size(outs.size(), [&](size_t i) -> nb::object {
@@ -464,7 +497,7 @@ NB_MODULE(_multi_critical_interface, m) {
         multipers::multi_critical_interface_output<int> out;
         {
           nb::gil_scoped_release release;
-          auto input = multipers::multi_critical_detail::multi_critical_input_from_kcontiguous_slicer(input_slicer);
+          auto input = mpmc::multi_critical_input_from_kcontiguous_slicer(input_slicer);
           out =
               multipers::multi_critical_minpres_interface<int>(input, degree + 1, use_logpath, true, verbose, swedish);
         }
