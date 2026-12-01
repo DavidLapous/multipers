@@ -79,13 +79,8 @@ inline Runtime_config parse_config(bool vine,
     throw nb::value_error("Unimplemented slicer dtype.");
   using multipers::nanobind_utils::lowercase_copy;
   namespace provider = multipers::persistence_provider;
-  column = lowercase_copy(column);
   container = lowercase_copy(container);
-  const auto rows = provider::backends();
-  if (std::none_of(rows.begin(), rows.end(), [&](const provider::Backend& row) {
-        return lowercase_copy(std::string(row.column)) == column;
-      }))
-    throw nb::value_error("Unimplemented slicer column policy.");
+  provider::require_column(column);
   // Provider name, vineyard mode and column select one enabled row; nothing falls back to another.
   result.backend = &provider::backend(backend, column, vine);
   if (container == "contiguous" || container == "flat" || container == "flat_container")

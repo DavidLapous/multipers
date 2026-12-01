@@ -6,6 +6,7 @@ from ``available_pers_backend`` and ``available_columns``, so they also hold for
 
 import itertools
 import pickle
+import re
 
 import numpy as np
 import pytest
@@ -103,7 +104,8 @@ def test_forged_matrix_form_is_rejected(name, column, vineyard):
 
 @pytest.mark.parametrize(("name", "column", "vineyard"), DISABLED)
 def test_disabled_or_invalid_rows_fail_by_name(name, column, vineyard):
-    with pytest.raises(ValueError, match=r"(?i)" + name + "|column"):
+    # The message names the provider or the column that this build cannot select.
+    with pytest.raises(ValueError, match=f"(?i){re.escape(name)}|{re.escape(column)}"):
         _nb._slicer_config(vineyard, False, np.float64, column, name, "Contiguous")
     with pytest.raises(ValueError):
         _slicer(name, column, vineyard)
@@ -112,7 +114,7 @@ def test_disabled_or_invalid_rows_fail_by_name(name, column, vineyard):
 def test_unknown_names_fail_by_name():
     with pytest.raises(ValueError, match="Unknown persistence backend 'nope'"):
         _nb._slicer_config(False, False, np.float64, "UNORDERED_SET", "nope", "Contiguous")
-    with pytest.raises(ValueError, match="Unimplemented slicer column policy"):
+    with pytest.raises(ValueError, match="Unimplemented slicer column policy 'LIST'"):
         _nb._slicer_config(False, False, np.float64, "LIST", "Matrix", "Contiguous")
     # Names and columns are case-insensitive; descriptors use the display spelling.
     config = _nb._slicer_config(True, False, np.float64, "unordered_set", "mAtRiX", "Contiguous")
