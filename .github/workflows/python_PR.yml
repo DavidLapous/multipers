@@ -11,11 +11,11 @@ jobs:
     name: Create source dist
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         submodules: recursive
         persist-credentials: false
-    - uses: mamba-org/setup-micromamba@v2
+    - uses: mamba-org/setup-micromamba@v3
       with:
         micromamba-version: "latest"
         init-shell: bash
@@ -29,7 +29,7 @@ jobs:
         micromamba activate sources
         python -m build --sdist --no-isolation
     - name: Upload sources
-      uses: actions/upload-artifact@v6
+      uses: actions/upload-artifact@v7
       with:
         name: sources-sdist
         path: dist
@@ -42,7 +42,7 @@ jobs:
     needs: create_sources
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/download-artifact@v6
+    - uses: actions/download-artifact@v8
       with:
         name: sources-sdist
     - name: Extract source distribution
@@ -50,7 +50,7 @@ jobs:
       run: |
         tar -xvf multipers-*.tar.gz
         mv multipers-*/* .
-    - uses: mamba-org/setup-micromamba@v2
+    - uses: mamba-org/setup-micromamba@v3
       with:
         micromamba-version: "latest"
         init-shell: bash
@@ -104,7 +104,7 @@ jobs:
       fail-fast: false
     runs-on: ${{ matrix.os }}
     steps:
-    - uses: actions/download-artifact@v6
+    - uses: actions/download-artifact@v8
       with:
         name: sources-sdist
     - name: (windows) install tar stuff and extract
@@ -122,7 +122,7 @@ jobs:
         tar -xvf multipers-*.tar.gz
         mv multipers-*/* .
         ls
-    - uses: mamba-org/setup-micromamba@v2
+    - uses: mamba-org/setup-micromamba@v3
       with:
         micromamba-version: "latest"
         init-shell: >-
@@ -298,12 +298,12 @@ jobs:
 
         cd ..
     - name: Upload sources and wheel
-      uses: actions/upload-artifact@v6
+      uses: actions/upload-artifact@v7
       with:
         name: sources-${{ matrix.os }}-${{ matrix.python-version }}
         path: dist
     - name: Checkout tests
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7
       with:
         path: repo
         persist-credentials: false
