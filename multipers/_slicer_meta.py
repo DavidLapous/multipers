@@ -56,13 +56,9 @@ def Slicer(
 
     Configured construction and scalar persistence
     ---------------------------------------------
-    The configured constructor accepts either dense boundary lists, dimensions,
-    and grades, or the canonical four-array packed input:
-    ``(boundary_indptr, boundary_flat, generator_dimensions, grades_flat)``.
-    Packed offsets are contiguous int64, boundary IDs and dimensions are
-    contiguous int32, and grades are a two-dimensional array in the configured
-    scalar dtype. A k-critical configuration interprets each packed grade as one corner.
-    Offsets and incidence are validated before native spans or integer narrowing.
+    The configured constructor accepts dense boundary lists, dimensions, and
+    grades: ``(generator_maps, generator_dimensions, filtration_values)``.
+    A k-critical configuration takes one grade matrix per generator.
     An empty native filtration container infers zero parameters; its Python grid
     or an explicit experimental-import parameter count supplies empty schema.
 

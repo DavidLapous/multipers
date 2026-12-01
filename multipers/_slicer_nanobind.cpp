@@ -36,18 +36,23 @@ void validate_offsets(std::span<const std::int64_t> offsets, std::size_t cells, 
     throw std::invalid_argument(std::string(name) + " must span all entries.");
 }
 
-Complex kcritical_packed_complex(std::span<const std::int64_t> offsets,
-                                 std::span<const std::int32_t> faces,
-                                 std::span<const std::int32_t> dimensions,
-                                 std::span<const std::int64_t> corners,
-                                 std::span<const double> values,
-                                 std::size_t rows,
-                                 std::size_t width) {
+// One-critical input has one grade row per cell, a count the core checks; multicritical `corners` delimit each
+// cell's rows.
+template <bool kcritical>
+Complex packed_complex(std::span<const std::int64_t> offsets,
+                       std::span<const std::int32_t> faces,
+                       std::span<const std::int32_t> dimensions,
+                       std::span<const std::int64_t> corners,
+                       std::span<const double> values,
+                       std::size_t rows,
+                       std::size_t width) {
   validate_offsets(offsets, dimensions.size(), faces.size(), "boundary_indptr");
-  validate_offsets(corners, dimensions.size(), rows, "grade_indptr");
-  if ((width == 0 ? rows != 0 : rows > std::numeric_limits<std::size_t>::max() / width) ||
-      values.size() != rows * width)
-    throw std::invalid_argument("Invalid packed grade shape.");
+  if constexpr (kcritical) {
+    validate_offsets(corners, dimensions.size(), rows, "grade_indptr");
+    if ((width == 0 ? rows != 0 : rows > std::numeric_limits<std::size_t>::max() / width) ||
+        values.size() != rows * width)
+      throw std::invalid_argument("Invalid packed grade shape.");
+  }
   if (dimensions.size() > std::numeric_limits<Cell_id>::max())
     throw std::overflow_error("Packed input exceeds the generator index capacity.");
   for (double value : values)
@@ -69,27 +74,28 @@ Complex kcritical_packed_complex(std::span<const std::int64_t> offsets,
   }
   Packed_grades grades;
   grades.scalar = Grade_scalar::Float64;
-  grades.storage = Lifetime_storage::MultiCritical;
-  grades.is_kcritical = true;
-  grades.cell_count = dimensions.size();
+  grades.storage = kcritical ? Lifetime_storage::MultiCritical : Lifetime_storage::OneCritical;
+  grades.is_kcritical = kcritical;
+  grades.cell_count = kcritical ? dimensions.size() : rows;
   grades.num_parameters = dimensions.empty() ? 0 : width;
   grades.cell_corner_offsets.assign(corners.begin(), corners.end());
   grades.physical_values = std::vector<double>(values.begin(), values.end());
   return Complex::from_owned(std::move(topology), std::move(grades));
 }
 
-nb::object build_kcritical_packed(Packed_array<std::int64_t, 1> offsets,
-                                  Packed_array<std::int32_t, 1> faces,
-                                  Packed_array<std::int32_t, 1> dimensions,
-                                  Packed_array<std::int64_t, 1> corners,
-                                  Packed_array<double, 2> values) {
-  auto complex = kcritical_packed_complex({offsets.data(), offsets.size()},
-                                          {faces.data(), faces.size()},
-                                          {dimensions.data(), dimensions.size()},
-                                          {corners.data(), corners.size()},
-                                          {values.data(), values.size()},
-                                          values.shape(0),
-                                          values.shape(1));
+template <bool kcritical>
+nb::object build_packed(Packed_array<std::int64_t, 1> offsets,
+                        Packed_array<std::int32_t, 1> faces,
+                        Packed_array<std::int32_t, 1> dimensions,
+                        std::span<const std::int64_t> corners,
+                        Packed_array<double, 2> values) {
+  auto complex = packed_complex<kcritical>({offsets.data(), offsets.size()},
+                                           {faces.data(), faces.size()},
+                                           {dimensions.data(), dimensions.size()},
+                                           corners,
+                                           {values.data(), values.size()},
+                                           values.shape(0),
+                                           values.shape(1));
   // The default backend, resolved by the core like every runtime-configured Slicer.
   const runtime::Runtime_config config;
   return runtime::publish(Slicer(std::move(complex), config.options, config.factory()));
@@ -125,24 +131,31 @@ NB_MODULE(_slicer_nanobind, m) {
   m.attr("available_dtype") = nb::make_tuple("int32", "int64", "float32", "float64");
   m.attr("available_pers_backend") = nb::make_tuple("Matrix", "Clement", "Graph", "GudhiCohomology");
   m.attr("available_filtration_container") = nb::make_tuple("Contiguous", "Multi_critical");
+  // Four buffers publish a one-critical Slicer, five a multicritical one, even when every lifetime is one corner.
   m.def(
-      "build_contiguous_f64_slicer_from_packed_f64",
-      [](nb::handle offsets, nb::handle ids, nb::handle dimensions, nb::handle grades) {
-        const runtime::Runtime_config config;
-        return runtime::publish(Slicer(
-            mpnb::complex_from_packed(offsets, ids, dimensions, grades, config), config.options, config.factory()));
+      "_from_packed",
+      [](Packed_array<std::int64_t, 1> offsets,
+         Packed_array<std::int32_t, 1> faces,
+         Packed_array<std::int32_t, 1> dimensions,
+         Packed_array<double, 2> values) { return build_packed<false>(offsets, faces, dimensions, {}, values); },
+      "boundary_indptr"_a.noconvert(),
+      "boundary_flat"_a.noconvert(),
+      "generator_dimensions"_a.noconvert(),
+      "grades_flat"_a.noconvert());
+  m.def(
+      "_from_packed",
+      [](Packed_array<std::int64_t, 1> offsets,
+         Packed_array<std::int32_t, 1> faces,
+         Packed_array<std::int32_t, 1> dimensions,
+         Packed_array<std::int64_t, 1> corners,
+         Packed_array<double, 2> values) {
+        return build_packed<true>(offsets, faces, dimensions, {corners.data(), corners.size()}, values);
       },
-      "boundary_indptr"_a,
-      "boundary_flat"_a,
-      "generator_dimensions"_a,
-      "grades_flat"_a);
-  m.def("_from_packed",
-        &build_kcritical_packed,
-        "boundary_indptr"_a.noconvert(),
-        "boundary_flat"_a.noconvert(),
-        "generator_dimensions"_a.noconvert(),
-        "grade_indptr"_a.noconvert(),
-        "grades_flat"_a.noconvert());
+      "boundary_indptr"_a.noconvert(),
+      "boundary_flat"_a.noconvert(),
+      "generator_dimensions"_a.noconvert(),
+      "grade_indptr"_a.noconvert(),
+      "grades_flat"_a.noconvert());
   m.def("_graph_mph0_minimal_presentation",
         &mpnb::graph_mph0_minimal_presentation,
         "slicer"_a,

@@ -251,19 +251,6 @@ inline std::vector<T> vector_from_python(nb::handle input) {
   return values;
 }
 
-template <typename T>
-inline std::vector<T> strict_packed_vector(nb::handle input) {
-  nb::ndarray<const T, nb::ndim<1>, nb::any_contig> array;
-  if (!nb::try_cast(input, array, false))
-    throw nb::type_error(
-        "Packed topology requires contiguous arrays with exact int64 offsets and int32 indices/dimensions.");
-  detail::_require_cpu_array(array);
-  const auto view = array.view();
-  std::vector<T> values(array.size());
-  for (std::size_t i = 0; i < values.size(); ++i) values[i] = view(i);
-  return values;
-}
-
 template <typename Function>
 inline decltype(auto) dispatch_grade_scalar(Grade_scalar scalar, Function&& function) {
   switch (scalar) {

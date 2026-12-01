@@ -1,9 +1,13 @@
+import pickle as pkl
 import threading
 
 import numpy as np
 import pytest
 
 import multipers as mp
+import multipers.slicer as mps
+from multipers import _slicer_nanobind as _nb
+from multipers.slicer import _from_packed
 
 
 def _tree(dtype):
@@ -20,8 +24,7 @@ def _graph_slicer(scale=1.0, n=4000, m=12000):
     vertices = rng.random((n, 2))
     grades = np.r_[vertices, np.maximum(vertices[edges[:, 0]], vertices[edges[:, 1]]) + rng.random((len(edges), 2))]
     return mp.Slicer(return_type_only=True, dtype=np.float64)(
-        np.r_[np.zeros(n + 1, np.int64), 2 * np.arange(1, len(edges) + 1, dtype=np.int64)],
-        edges.astype(np.int32).ravel(),
+        [[] for _ in range(n)] + edges.tolist(),
         np.r_[np.zeros(n, np.int32), np.ones(len(edges), np.int32)],
         grades * scale,
     )
@@ -118,21 +121,243 @@ def test_graphcode_minimizes_general_presentations_with_mpfree():
     assert isinstance(mp.invariants.graphcode(squeezed), dict)
 
 
-def test_packed_constructor_keywords_accept_accelerator_buffers():
+def _accelerator(torch):
+    return "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else None
+
+
+def _packed_buffers():
+    # Two parallel edges form an F2 cycle filled by one square; the grades hold both physical infinities.
+    return [
+        np.array([0, 0, 0, 2, 4, 6], dtype=np.int64),
+        np.array([0, 1, 0, 1, 2, 3], dtype=np.int32),
+        np.array([0, 0, 1, 1, 2], dtype=np.int32),
+        np.array([[-np.inf, 0.0], [1.0, 0.0], [1.0, 1.0], [2.0, 2.0], [3.0, np.inf]]),
+    ]
+
+
+def _boundary_lists(indptr, flat):
+    return [flat[indptr[i] : indptr[i + 1]].tolist() for i in range(len(indptr) - 1)]
+
+
+def _matrix_triple(boundaries, dimensions, grades):
+    return mp.Slicer(return_type_only=True, backend="Matrix")(boundaries, dimensions, grades)
+
+
+def _call(ctor, values, names, style):
+    if style == "positional":
+        return ctor(*values)
+    if style == "keyword":
+        return ctor(**dict(zip(names, values)))
+    return ctor(*values[:2], **dict(zip(names[2:], values[2:])))
+
+
+_TRIPLE_NAMES = ("generator_maps", "generator_dimensions", "filtration_values")
+
+
+@pytest.mark.parametrize("style", ["positional", "keyword", "mixed"])
+@pytest.mark.parametrize("kcritical", [False, True])
+def test_configured_constructor_rejects_packed_buffers(kcritical, style):
+    ctor = mp.Slicer(return_type_only=True, kcritical=kcritical)
+    packed_names = ("boundary_indptr", "boundary_flat", "generator_dimensions", "grades_flat")
+    with pytest.raises(TypeError):
+        _call(ctor, _packed_buffers(), packed_names, style)
+    indptr, flat, dimensions, grades = _packed_buffers()
+    if kcritical:  # Ragged lifetimes.
+        grades = [[[-np.inf, 0.0], [0.0, -1.0]], [[1.0, 0.0]], [[1.0, 1.0]], [[2.0, 2.0], [3.0, 1.0]], [[3.0, np.inf]]]
+    triple = (_boundary_lists(indptr, flat), dimensions, grades)
+    expected = ctor(*triple)
+    assert expected.is_kcritical == kcritical and len(expected) == len(dimensions)
+    assert _call(ctor, triple, _TRIPLE_NAMES, style) == expected
+
+
+def test_configured_constructor_reads_scc_with_four_arguments(tmp_path):
+    path = str(tmp_path / "complex.scc")
+    indptr, flat, dimensions, grades = _packed_buffers()
+    finite = np.nan_to_num(grades, posinf=4.0, neginf=-1.0)
+    _matrix_triple(_boundary_lists(indptr, flat), dimensions, finite).to_scc(path, degree=1)
+    ctor = mp.Slicer(return_type_only=True)
+    expected = ctor(path, 0)
+    assert len(expected) > 0
+    assert ctor(path, 0, False, False) == expected
+    assert ctor(path=path, shift_dimension=0, is_rivet_compatible=False, is_reversed=False) == expected
+
+
+def test_private_four_buffers_match_the_public_matrix_triple():
+    arrays = _packed_buffers()
+    expected = [a.copy() for a in arrays]
+    slicer = _from_packed(*arrays)
+    reference = _matrix_triple(_boundary_lists(*expected[:2]), expected[2], expected[3])
+    for a in arrays:  # The factory owns its copy.
+        a.fill(7)
+    assert _nb._slicer_descriptor(slicer) == _nb._slicer_descriptor(reference)
+    assert _nb._slicer_descriptor(slicer) == mp.Slicer(return_type_only=True, backend="Matrix").keywords
+    assert not slicer.is_kcritical and not slicer.is_minpres and slicer.filtration_grid is None
+    bars = reference.persistence_on_line([0.0, 0.0], [1.0, 1.0])
+    for restored in (slicer, pkl.loads(pkl.dumps(slicer))):
+        assert restored == reference
+        for actual, wanted in zip(restored.get_boundaries(packed=True), expected[:2], strict=True):
+            np.testing.assert_array_equal(actual, wanted)
+        np.testing.assert_array_equal(restored.get_dimensions(), expected[2])
+        np.testing.assert_array_equal(restored.get_filtrations(), expected[3])
+        for actual, wanted in zip(restored.persistence_on_line([0.0, 0.0], [1.0, 1.0]), bars, strict=True):
+            np.testing.assert_array_equal(actual, wanted)
+
+
+@pytest.mark.parametrize("cells,width", [(0, 0), (0, 3), (3, 0), (3, 2)])
+def test_private_four_buffers_empty_schema(cells, width):
+    dimensions = np.zeros(cells, dtype=np.int32)
+    grades = np.zeros((cells, width))
+    slicer = _from_packed(np.zeros(cells + 1, dtype=np.int64), np.empty(0, dtype=np.int32), dimensions, grades)
+    reference = _matrix_triple([[]] * cells, dimensions, grades)
+    assert len(slicer) == cells and not slicer.is_kcritical
+    assert slicer.num_parameters == reference.num_parameters == (width if cells else 0)
+    assert np.asarray(slicer.get_filtrations()).shape == (cells, width if cells else 0)
+    assert slicer == reference == pkl.loads(pkl.dumps(slicer))
+    with pytest.raises(ValueError):  # Empty input still takes the canonical offsets [0].
+        _from_packed(np.empty(0, dtype=np.int64), np.empty(0, dtype=np.int32), dimensions[:0], grades[:0])
+
+
+@pytest.mark.parametrize(
+    "slot,replacement",
+    [
+        (0, np.array([0, 0, 0, 2, 4], dtype=np.int64)),
+        (0, np.array([1, 1, 1, 3, 5, 6], dtype=np.int64)),
+        (0, np.array([0, 0, -1, 2, 4, 6], dtype=np.int64)),
+        (0, np.array([0, 0, 0, 4, 2, 6], dtype=np.int64)),
+        (0, np.array([0, 0, 0, 2, 4, 5], dtype=np.int64)),
+        (1, np.array([-1, 1, 0, 1, 2, 3], dtype=np.int32)),
+        (1, np.array([2, 1, 0, 1, 2, 3], dtype=np.int32)),
+        (1, np.array([0, 1, 0, 1, 0, 3], dtype=np.int32)),
+        (2, np.array([0, 0, -1, 1, 2], dtype=np.int32)),
+        (2, np.array([0, 0, 0, 1, 2], dtype=np.int32)),
+        (3, np.array([[0.0, 1.0], [np.nan, 0.0], [1.0, 1.0], [2.0, 2.0], [3.0, 3.0]])),
+        (3, np.zeros((4, 2))),
+        (3, np.zeros((6, 2))),
+    ],
+)
+def test_private_four_buffers_reject_malformed_input(slot, replacement):
+    arrays = _packed_buffers()
+    arrays[slot] = replacement
+    with pytest.raises(ValueError):
+        _from_packed(*arrays)
+
+
+@pytest.mark.parametrize(
+    "slot,replace",
+    [
+        (0, lambda a: a.astype(np.int32)),
+        (1, lambda a: a.astype(np.int64)),
+        (2, lambda a: a.astype(np.int64)),
+        (3, lambda a: a.astype(np.float32)),
+        (3, lambda a: np.zeros(a.shape, dtype=np.int64)),
+        (0, lambda a: a.reshape(1, -1)),
+        (3, np.ravel),
+        (1, lambda a: np.repeat(a, 2)[::2]),
+        (3, np.asfortranarray),
+        (2, lambda a: a.tolist()),
+    ],
+)
+def test_private_four_buffers_reject_conversion(slot, replace):
+    arrays = _packed_buffers()
+    arrays[slot] = replace(arrays[slot])
+    with pytest.raises(TypeError):
+        _from_packed(*arrays)
+
+
+def test_private_packed_buffers_read_cpu_tensors():
     torch = pytest.importorskip("torch")
-    device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else None
+    arrays = _packed_buffers()
+    corners = np.arange(len(arrays[2]) + 1, dtype=np.int64)
+    tensors = [torch.from_numpy(a) for a in arrays]
+    assert _from_packed(*tensors) == _from_packed(*arrays)
+    assert _from_packed(*tensors[:3], torch.from_numpy(corners), tensors[3]) == _from_packed(
+        *arrays[:3], corners, arrays[3]
+    )
+
+
+def test_private_packed_buffers_reject_accelerator_tensors():
+    torch = pytest.importorskip("torch")
+    device = _accelerator(torch)
     if device is None:
         pytest.skip("No accelerator device.")
-    buffers = (
-        torch.tensor([0, 0, 0, 2], dtype=torch.int64, device=device),
-        torch.tensor([0, 1], dtype=torch.int32, device=device),
-        torch.tensor([0, 0, 1], dtype=torch.int32, device=device),
-        torch.tensor([[0.0, 1.0], [1.0, 0.0], [2.0, 2.0]], dtype=torch.float32, device=device),
+    arrays = _packed_buffers()
+    # Only device placement differs; the float64 grades stay on CPU since MPS has no float64.
+    moved = [torch.from_numpy(a).to(device) for a in arrays[:3]]
+    corners = torch.arange(len(arrays[2]) + 1, dtype=torch.int64, device=device)
+    with pytest.raises(TypeError):
+        _from_packed(*moved, arrays[3])
+    with pytest.raises(TypeError):
+        _from_packed(*moved, corners, arrays[3])
+    assert all(tensor.device.type == device for tensor in (*moved, corners))
+
+
+@pytest.mark.parametrize("kcritical", [False, True])
+def test_configured_constructor_prepares_accelerator_triples_on_cpu(kcritical):
+    torch = pytest.importorskip("torch")
+    device = _accelerator(torch)
+    if device is None:
+        pytest.skip("No accelerator device.")
+    maps = [[], [], [0, 1]]
+    dimensions = torch.tensor([0, 0, 1], dtype=torch.int32, device=device)
+    rows = torch.tensor([[0.0, 1.0], [1.0, 0.0], [2.0, 2.0]], dtype=torch.float32, device=device)
+    grades = [rows[:2], rows[1:2], rows[2:]] if kcritical else rows
+    ctor = mp.Slicer(return_type_only=True, dtype=np.float32, kcritical=kcritical)
+    cpu_grades = [g.cpu().numpy() for g in grades] if kcritical else rows.cpu().numpy()
+    expected = ctor(maps, dimensions.cpu().numpy(), cpu_grades)
+    for style in ("positional", "keyword", "mixed"):
+        assert _call(ctor, (maps, dimensions, grades), _TRIPLE_NAMES, style) == expected
+    assert dimensions.device.type == rows.device.type == device
+
+
+def test_private_four_and_five_buffers_differ_only_in_storage():
+    indptr, flat, dimensions, grades = _packed_buffers()
+    corners = np.arange(len(dimensions) + 1, dtype=np.int64)
+    one = _from_packed(boundary_indptr=indptr, boundary_flat=flat, generator_dimensions=dimensions, grades_flat=grades)
+    multi = _from_packed(indptr, flat, dimensions, corners, grades)
+    assert multi == _from_packed(
+        boundary_indptr=indptr, boundary_flat=flat, generator_dimensions=dimensions, grade_indptr=corners, grades_flat=grades
     )
-    ctor = mp.Slicer(return_type_only=True, dtype=np.float32)
-    names = ("boundary_indptr", "boundary_flat", "generator_dimensions", "grades_flat")
-    assert ctor(**dict(zip(names, buffers))) == ctor(*buffers)
-    assert all(buffer.device.type == device for buffer in buffers)
+    assert not one.is_kcritical and multi.is_kcritical
+    assert _nb._slicer_descriptor(multi) == {**_nb._slicer_descriptor(one), "is_k_critical": True}
+    for left, right in zip(one.get_boundaries(packed=True), multi.get_boundaries(packed=True), strict=True):
+        np.testing.assert_array_equal(left, right)
+    np.testing.assert_array_equal(one.get_dimensions(), multi.get_dimensions())
+    offsets, rows = multi.get_filtrations(packed=True)
+    np.testing.assert_array_equal(offsets, corners)
+    np.testing.assert_array_equal(rows, one.get_filtrations())
+    line = ([0.0, 0.0], [1.0, 1.0])
+    for left, right in zip(one.persistence_on_line(*line), multi.persistence_on_line(*line), strict=True):
+        np.testing.assert_array_equal(left, right)
+
+
+def test_packed_construction_is_private():
+    assert mps._from_packed is _nb._from_packed
+    assert not hasattr(_nb, "build_contiguous_f64_slicer_from_packed_f64")
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_birth_curve_presentation_publishes_a_matrix_slicer(empty):
+    from multipers.invariants.end_curves import _birth_curve_presentation
+
+    # Generators at (0, 1), (1, 0); relations g0 + g1 at (1, 1) and g0 at (0, 2); the last axis index is 1.
+    boundaries, dimensions, grades = [[], [], [0, 1], [0]], [0, 0, 1, 1], [[0, 1], [1, 0], [1, 1], [0, 2]]
+    expected = (
+        [[], [], [0, 1], [0], [0], [1]],
+        [0, 0, 1, 1, 1, 1],
+        [[0, 1], [1, 0], [1, 1], [0, 2], [1, 2], [1, 1]],
+    )
+    if empty:
+        boundaries, dimensions, grades = expected = ([], [], np.empty((0, 2)))
+    presentation = _matrix_triple(boundaries, np.asarray(dimensions, dtype=np.int32), np.asarray(grades, dtype=float))
+    presentation._mark_minpres(0)
+    out = _birth_curve_presentation(presentation, np.array([1, 2]))
+    reference = _matrix_triple(expected[0], np.asarray(expected[1], dtype=np.int32), np.asarray(expected[2], float))
+    assert out == reference
+    assert _nb._slicer_descriptor(out) == mp.Slicer(return_type_only=True, backend="Matrix").keywords
+    assert len(out) == len(expected[1]) and not out.is_minpres
+    np.testing.assert_array_equal(out.get_dimensions(), expected[1])
+    np.testing.assert_array_equal(np.asarray(out.get_filtrations()).reshape(-1, 2), np.reshape(expected[2], (-1, 2)))
+    assert [list(b) for b in out.get_boundaries()] == expected[0]
 
 
 class _CountingGrid(list):

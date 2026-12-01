@@ -117,16 +117,9 @@ def _birth_curve_presentation(presentation, inf_indices: np.ndarray):
             filtrations[relations]
         )
 
-    from multipers.slicer import get_matrix_slicer
+    from multipers.slicer import _from_packed
 
-    return get_matrix_slicer(
-        is_vineyard=False,
-        is_k_critical=False,
-        dtype=np.double,
-        col="UNORDERED_SET",
-        pers_backend="Matrix",
-        filtration_container="Contiguous",
-    )(
+    return _from_packed(
         new_boundary_indptr,
         new_boundary_flat,
         new_dimensions,

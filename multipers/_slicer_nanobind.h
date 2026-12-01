@@ -4,7 +4,6 @@
 #include <bit>
 #include <memory>
 #include <sstream>
-#include <numeric>
 #include <string>
 #include <vector>
 #include <nanobind/nanobind.h>
@@ -277,21 +276,16 @@ std::pair<std::size_t, std::optional<std::size_t>> append_physical_rows(nb::hand
   return {rows, width};
 }
 
-template <typename T, bool emptyRowIsDefault = false>
-Packed_grades physical_rows_from_python(nb::handle input, bool kcritical = false) {
+template <typename T>
+Packed_grades physical_rows_from_python(nb::handle input) {
   Packed_grades grades;
   grades.scalar = detail::grade_scalar<T>();
-  grades.storage = kcritical ? Lifetime_storage::MultiCritical : Lifetime_storage::OneCritical;
-  grades.is_kcritical = kcritical;
+  grades.storage = Lifetime_storage::OneCritical;
   std::vector<T> values;
-  const auto [rows, width] = append_physical_rows<emptyRowIsDefault>(input, values);
+  const auto [rows, width] = append_physical_rows<true>(input, values);
   grades.cell_count = rows;
   grades.num_parameters = rows ? width.value_or(0) : 0;
   grades.physical_values = std::move(values);
-  if (kcritical) {
-    grades.cell_corner_offsets.resize(rows + 1);
-    std::iota(grades.cell_corner_offsets.begin(), grades.cell_corner_offsets.end(), 0);
-  }
   return grades;
 }
 
@@ -324,7 +318,7 @@ inline Complex complex_from_rows(nb::handle maps,
     topology.boundary_offsets.push_back(topology.boundary_indices.size());
     Packed_grades grades;
     if (!config.kcritical) {
-      grades = physical_rows_from_python<T, true>(filtrations);
+      grades = physical_rows_from_python<T>(filtrations);
     } else {
       grades.scalar = detail::grade_scalar<T>();
       grades.storage = Lifetime_storage::MultiCritical;
@@ -354,47 +348,6 @@ inline Complex complex_from_rows(nb::handle maps,
     }
     if (grades.cell_count != dims.size())
       throw std::invalid_argument("Boundary, dimension and lifetime counts must agree.");
-    return Complex::from_owned(std::move(topology), std::move(grades));
-  });
-}
-
-inline Complex complex_from_packed(nb::handle offsets,
-                                   nb::handle ids,
-                                   nb::handle dimensions,
-                                   nb::handle filtrations,
-                                   const Runtime_config& config) {
-  const auto indptr = strict_packed_vector<std::int64_t>(offsets);
-  const auto faces = strict_packed_vector<std::int32_t>(ids);
-  auto dims = strict_packed_vector<Chain_dimension>(dimensions);
-  if (indptr.empty()) {
-    if (!faces.empty() || !dims.empty() || nb::len(filtrations))
-      throw std::invalid_argument("boundary_indptr cannot be empty for nonempty packed input.");
-  } else {
-    if (indptr.size() != dims.size() + 1 || indptr.front() != 0)
-      throw std::invalid_argument("boundary_indptr must have one zero-based delimiter per cell plus one.");
-    for (std::size_t i = 0; i < indptr.size(); ++i)
-      if (indptr[i] < 0 || static_cast<std::uint64_t>(indptr[i]) > faces.size() || (i && indptr[i] < indptr[i - 1]))
-        throw std::invalid_argument("boundary_indptr must be nonnegative, nondecreasing and in range.");
-    if (static_cast<std::uint64_t>(indptr.back()) != faces.size())
-      throw std::invalid_argument("boundary_indptr must span all of boundary_flat.");
-  }
-  Packed_topology topology;
-  topology.boundary_offsets.assign(indptr.begin(), indptr.end());
-  if (indptr.empty()) topology.boundary_offsets.push_back(0);
-  for (std::size_t i = 0; i < dims.size(); ++i) {
-    if (dims[i] < 0) throw std::invalid_argument("Packed dimensions must be nonnegative.");
-    if (!dims[i] && indptr[i] != indptr[i + 1]) throw std::invalid_argument("Vertices must have empty boundaries.");
-    for (auto j = indptr[i]; j < indptr[i + 1]; ++j) {
-      const auto face = faces[j];
-      if (face < 0 || static_cast<std::size_t>(face) >= i || static_cast<std::int64_t>(dims[face]) + 1 != dims[i])
-        throw std::invalid_argument("Packed boundaries must reference earlier generators of one lower dimension.");
-    }
-  }
-  topology.boundary_indices.assign(faces.begin(), faces.end());
-  return dispatch_grade_scalar(config.scalar, [&]<typename T>() {
-    auto grades = physical_rows_from_python<T>(filtrations, config.kcritical);
-    if (grades.cell_count != dims.size()) throw std::invalid_argument("Invalid packed input, shapes do not coincide.");
-    topology.dimensions = std::move(dims);
     return Complex::from_owned(std::move(topology), std::move(grades));
   });
 }
@@ -481,9 +434,6 @@ inline nb::tuple constructor_arguments(nb::args args, nb::kwargs kwargs) {
   };
   if (remaining.contains("path") || (args.size() && nb::isinstance<nb::str>(args[0]))) {
     arguments({"path", "shift_dimension", "is_rivet_compatible", "is_reversed"}, 2);
-  } else if (remaining.contains("boundary_indptr") || remaining.contains("boundary_flat") ||
-             remaining.contains("grades_flat")) {
-    arguments({"boundary_indptr", "boundary_flat", "generator_dimensions", "grades_flat"}, 4);
   } else if (remaining.contains("generator_maps") || remaining.contains("generator_dimensions") ||
              remaining.contains("filtration_values")) {
     arguments({"generator_maps", "generator_dimensions", "filtration_values"}, 3);
@@ -540,8 +490,6 @@ inline nb::object construct_complex(nb::tuple args, std::optional<Complex>& comp
     complex = convert_complex(*complex, config);
   } else if (args.size() == 3)
     complex = complex_from_rows(args[0], args[1], args[2], config);
-  else if (args.size() == 4)
-    complex = complex_from_packed(args[0], args[1], args[2], args[3], config);
   else
     throw nb::type_error("Unsupported Slicer constructor arguments.");
   return source;
