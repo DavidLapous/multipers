@@ -104,8 +104,8 @@ def test_forged_matrix_form_is_rejected(name, column, vineyard):
 
 @pytest.mark.parametrize(("name", "column", "vineyard"), DISABLED)
 def test_disabled_or_invalid_rows_fail_by_name(name, column, vineyard):
-    # The message names what this build cannot select: the provider, or else the requested column.
-    if name in _nb.available_pers_backend and column not in _nb.available_columns:
+    # The message names what this build cannot select: the provider or its vineyard mode, or else the column.
+    if any(_enabled(name, other, vineyard) for other in COLUMNS):
         expected = f"'{re.escape(column)}' columns"
     else:
         expected = re.escape(name)
