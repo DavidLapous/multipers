@@ -25,7 +25,11 @@ fd_flag = _function_delaunay_interface.available()
         for vineyard in (False, True)
         for column in sorted(mps.available_columns)
     ]
-    + [("clement", True, column) for column in sorted(mps.available_columns)]
+    + [
+        ("clement", True, column)
+        for column in sorted(mps.available_columns)
+        if "Clement" in mps.available_pers_backend
+    ]
     + [
         ("graph", False, "UNORDERED_SET"),
         ("graph", True, "UNORDERED_SET"),

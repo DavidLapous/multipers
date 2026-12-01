@@ -1,6 +1,6 @@
-"""Editable generation options for grade, SimplexTree and MMA scalar types.
+"""Editable generation options for grade, SimplexTree and MMA scalar types, and Slicer persistence backends.
 
-Persistence backends and columns are runtime choices, not generated types.
+Persistence backends and columns select the backend rows compiled into libmultipers_core.
 Verbose C++/Python metadata is resolved from tools/codegen/_registry.py.
 """
 
@@ -28,3 +28,18 @@ FILTRATION_CONTAINERS = [
 # Scalar aliases used by generated SimplexTree conversion wrappers.
 COARSENED_VALUE_TYPE = "int32"
 REAL_VALUE_TYPE = "float64"
+
+# Slicer persistence backend IDs, in display order
+PERSISTENCE_BACKENDS = [
+    "Matrix",  # required: default Slicer backend, minimal resolutions, module approximation
+    "Clement",
+    "Graph",  # required: degree-0 minimal presentations
+    "GudhiCohomology",  # required: default non-vineyard Slicer
+]
+
+# Matrix and Clement column IDs (Gudhi::persistence_matrix::Column_types), in display order
+COLUMN_TYPES = [
+    "UNORDERED_SET",  # required: default column, Graph and GudhiCohomology
+    "VECTOR",
+    "INTRUSIVE_SET",
+]

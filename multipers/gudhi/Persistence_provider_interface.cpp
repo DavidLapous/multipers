@@ -58,20 +58,10 @@ constexpr Backend cohomology_row() {
   return {"GudhiCohomology", "UNORDERED_SET", false, 1, make_cohomology_persistence_backend};
 }
 
-// Display order: it is the order of `available_columns` and `available_pers_backend`.
+// The enabled rows, selected by PERSISTENCE_BACKENDS and COLUMN_TYPES in options.py and emitted by
+// tools/tempita_grid_gen.py. Display order: it is the order of `available_columns` and `available_pers_backend`.
 constexpr Backend rows[] = {
-    matrix_row<Column_types::UNORDERED_SET>("UNORDERED_SET", false),
-    matrix_row<Column_types::UNORDERED_SET>("UNORDERED_SET", true),
-    matrix_row<Column_types::VECTOR>("VECTOR", false),
-    matrix_row<Column_types::VECTOR>("VECTOR", true),
-    matrix_row<Column_types::INTRUSIVE_SET>("INTRUSIVE_SET", false),
-    matrix_row<Column_types::INTRUSIVE_SET>("INTRUSIVE_SET", true),
-    clement_row<Column_types::UNORDERED_SET>("UNORDERED_SET"),
-    clement_row<Column_types::VECTOR>("VECTOR"),
-    clement_row<Column_types::INTRUSIVE_SET>("INTRUSIVE_SET"),
-    graph_row(false),
-    graph_row(true),
-    cohomology_row(),
+#include "persistence_backends.inc"
 };
 
 bool same_name(std::string_view a, std::string_view b) {
