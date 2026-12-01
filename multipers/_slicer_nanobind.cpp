@@ -4,11 +4,13 @@
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <span>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 #include "ext_interface/backend_log_policy.hpp"
 #include "graph_mph0/nanobind_interface.hpp"
@@ -96,9 +98,8 @@ nb::object build_packed(Packed_array<std::int64_t, 1> offsets,
                                            {values.data(), values.size()},
                                            values.shape(0),
                                            values.shape(1));
-  // The default backend, resolved by the core like every runtime-configured Slicer.
-  const runtime::Runtime_config config;
-  return runtime::publish(Slicer(std::move(complex), config.options, config.factory()));
+  // The default backend row of the core, like every runtime-configured Slicer.
+  return runtime::publish(Slicer(std::move(complex), multipers::persistence_provider::default_backend().factory));
 }
 }  // namespace
 
@@ -127,9 +128,18 @@ NB_MODULE(_slicer_nanobind, m) {
       "_slicer_descriptor",
       [](const Slicer& slicer) { return runtime::config_dict(runtime::instance_config(slicer)); },
       "slicer"_a);
-  m.attr("available_columns") = nb::make_tuple("UNORDERED_SET", "VECTOR", "INTRUSIVE_SET");
+  // The distinct columns and provider names of the core's backend rows, in display order.
+  const auto distinct = [](std::string_view multipers::persistence_provider::Backend::* field) {
+    std::vector<std::string_view> values;
+    for (const auto& row : multipers::persistence_provider::backends())
+      if (std::find(values.begin(), values.end(), row.*field) == values.end()) values.push_back(row.*field);
+    nb::list result;
+    for (const auto value : values) result.append(runtime::text(value));
+    return nb::tuple(result);
+  };
+  m.attr("available_columns") = distinct(&multipers::persistence_provider::Backend::column);
   m.attr("available_dtype") = nb::make_tuple("int32", "int64", "float32", "float64");
-  m.attr("available_pers_backend") = nb::make_tuple("Matrix", "Clement", "Graph", "GudhiCohomology");
+  m.attr("available_pers_backend") = distinct(&multipers::persistence_provider::Backend::name);
   m.attr("available_filtration_container") = nb::make_tuple("Contiguous", "Multi_critical");
   // Four buffers publish a one-critical Slicer, five a multicritical one, even when every lifetime is one corner.
   m.def(

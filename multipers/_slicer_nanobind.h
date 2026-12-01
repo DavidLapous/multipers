@@ -374,15 +374,13 @@ inline Runtime_config config_from_kwargs(const nb::dict& kwargs, const Runtime_c
   auto get = [&](const char* key, nb::object fallback) -> nb::object {
     return kwargs.contains(key) ? nb::borrow<nb::object>(kwargs[key]) : fallback;
   };
-  auto result =
-      parse_config(nb::cast<bool>(get("is_vineyard", nb::bool_(defaults.options.vineyard))),
-                   nb::cast<bool>(get("is_k_critical", nb::bool_(defaults.kcritical))),
-                   get("dtype", nb::str(scalar_name(defaults.scalar))),
-                   nb::cast<std::string>(get("col", nb::str(column_name(defaults.options.column)))),
-                   nb::cast<std::string>(get("pers_backend", nb::str(backend_name(defaults.options).c_str()))),
-                   nb::cast<std::string>(get("filtration_container", nb::str(defaults.container.c_str()))));
-  if (!kwargs.contains("pers_backend")) result.options.matrix = defaults.options.matrix;
-  return result;
+  const auto& row = *defaults.backend;
+  return parse_config(nb::cast<bool>(get("is_vineyard", nb::bool_(row.vineyard))),
+                      nb::cast<bool>(get("is_k_critical", nb::bool_(defaults.kcritical))),
+                      get("dtype", nb::str(scalar_name(defaults.scalar))),
+                      nb::cast<std::string>(get("col", text(row.column))),
+                      nb::cast<std::string>(get("pers_backend", text(row.name))),
+                      nb::cast<std::string>(get("filtration_container", nb::str(defaults.container.c_str()))));
 }
 
 inline void mark_presentation(Slicer& slicer, int degree, bool minimal, bool resolution = false) {
@@ -506,7 +504,7 @@ inline void bind_slicer(nb::module_& module) {
             const auto config = config_from_kwargs(kwargs, defaults);
             std::optional<Complex> complex;
             const auto source = construct_complex(constructor_arguments(args, kwargs), complex, config);
-            new (self) Slicer(std::move(*complex), config.options, config.factory());
+            new (self) Slicer(std::move(*complex), config.factory());
             auto object = nb::find(self);
             // Native property setters need a constructed instance, including on exception cleanup.
             nb::inst_mark_ready(object);
@@ -534,9 +532,9 @@ inline void bind_slicer(nb::module_& module) {
                    [](const Slicer& self) {
                      return multipers::nanobind_utils::numpy_dtype_type(scalar_name(self.grade_view().scalar));
                    })
-      .def_prop_ro("col_type", [](const Slicer& self) { return column_name(self.backend_options().column); })
-      .def_prop_ro("pers_backend", [](const Slicer& self) { return backend_name(self.backend_options()); })
-      .def_prop_ro("is_vine", [](const Slicer& self) { return self.backend_options().vineyard; })
+      .def_prop_ro("col_type", [](const Slicer& self) { return text(backend_row(self).column); })
+      .def_prop_ro("pers_backend", [](const Slicer& self) { return text(backend_row(self).name); })
+      .def_prop_ro("is_vine", [](const Slicer& self) { return self.is_vineyard(); })
       .def_prop_ro("is_kcritical", [](const Slicer& self) { return self.get_filtered_complex().is_kcritical(); })
       .def_prop_ro("_grade_encoding",
                    [](const Slicer& self) {
@@ -929,9 +927,10 @@ inline void bind_slicer(nb::module_& module) {
              auto buffer = std::make_unique<char[]>(bytes);
              if (serialize_value_to_char_buffer(self, buffer.get()) != buffer.get() + bytes)
                throw std::runtime_error("Invalid slicer serialization.");
-             auto config = config_dict(instance_config(self));
-             config["_matrix_form"] = static_cast<int>(self.backend_options().matrix);
-             return nb::make_tuple(1, config, metadata, wrap_native_state_bytes(std::move(buffer), bytes));
+             const auto config = instance_config(self);
+             auto stored_config = config_dict(config);
+             stored_config["_matrix_form"] = config.backend->matrix_form;
+             return nb::make_tuple(1, stored_config, metadata, wrap_native_state_bytes(std::move(buffer), bytes));
            })
       .def("__setstate__", [](Slicer* self, nb::tuple state) {
         if (state.size() != 4 || nb::cast<int>(state[0]) != 1)
@@ -939,14 +938,12 @@ inline void bind_slicer(nb::module_& module) {
         auto stored_config = nb::cast<nb::dict>(state[1]);
         auto config = config_from_kwargs(stored_config);
         if (!stored_config.contains("_matrix_form")) throw std::runtime_error("Invalid serialized slicer options.");
-        const auto form = nb::cast<int>(stored_config["_matrix_form"]);
-        if (form < static_cast<int>(Matrix_form::R) || form > static_cast<int>(Matrix_form::Chain) ||
-            (form == static_cast<int>(Matrix_form::Chain)) != (backend_name(config.options) == "Clement"))
+        // The stored form must be the selected row's: a pickle cannot select an algorithm the row does not name.
+        if (nb::cast<int>(stored_config["_matrix_form"]) != config.backend->matrix_form)
           throw std::runtime_error("Invalid serialized slicer matrix form.");
-        config.options.matrix = static_cast<Matrix_form>(form);
         nb::ndarray<const char, nb::ndim<1>, nb::numpy, nb::c_contig, nb::device::cpu> bytes;
         if (!nb::try_cast(state[3], bytes, false)) throw std::runtime_error("Invalid serialized slicer state.");
-        Slicer parsed({}, config.options, config.factory());
+        Slicer parsed({}, config.factory());
         const auto* end = deserialize_value_from_char_buffer(parsed, std::span<const char>(bytes.data(), bytes.size()));
         if (end != bytes.data() + bytes.size()) throw std::runtime_error("Invalid serialized slicer state.");
         const auto grades = parsed.grade_view();
@@ -1085,14 +1082,12 @@ inline Gudhi::multi_persistence::Module_interface<double> compute_module_approxi
     int n_jobs) {
   auto& native = nb::cast<Gudhi::multi_persistence::Slicer&>(slicer);
   const auto grades = native.grade_view();
-  const auto& backend = native.backend_options();
   if (grades.scalar != Gudhi::multi_persistence::Grade_scalar::Float64 ||
       grades.encoding != Gudhi::multi_persistence::Grade_encoding::Physical) {
     throw std::runtime_error("Module approximation requires physical float64 grades.");
   }
-  if ((backend.kind != Gudhi::multi_persistence::Backend_kind::Matrix &&
-       backend.kind != Gudhi::multi_persistence::Backend_kind::Graph) ||
-      !backend.vineyard) {
+  // Matrix, Clement and Graph rows provide vineyards; GudhiCohomology does not.
+  if (!native.is_vineyard()) {
     throw std::runtime_error("Module approximation requires a Matrix or Graph vineyard backend.");
   }
   Gudhi::multi_persistence::Module<double> mod;

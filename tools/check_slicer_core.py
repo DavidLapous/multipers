@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check that the installed ``_slicer_nanobind`` takes the Slicer backend factory from ``libmultipers_core``.
+"""Check that the installed ``_slicer_nanobind`` takes the Slicer backend rows from ``libmultipers_core``, and that no
+other image instantiates a bundled GUDHI persistence backend.
 
 Run it outside the source tree so the installed package is inspected.
 """
@@ -11,8 +12,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-# multipers::persistence_provider::backend_factory(Gudhi::multi_persistence::Backend_options const&)
-FACTORY = "_ZN9multipers20persistence_provider15backend_factoryERKN5Gudhi17multi_persistence15Backend_optionsE"
+# multipers::persistence_provider::backends()
+FACTORY = "_ZN9multipers20persistence_provider8backendsEv"
+# RTTI names survive the stripping of extension modules; only the core may instantiate these backends.
+BACKEND_RTTI = "Persistence_interface_"
 
 
 def run(*command):
@@ -34,10 +37,10 @@ else:
     (module,) = pkg.glob("_slicer_nanobind*.so")
     if sys.platform == "darwin":
         symbol = "_" + FACTORY  # Mach-O prefixes C symbols with an underscore
-        require(symbol in run("/usr/bin/nm", "-gU", str(core)).split(), f"{core.name} does not export the factory")
+        require(symbol in run("/usr/bin/nm", "-gU", str(core)).split(), f"{core.name} does not export the rows")
         # Two-level namespace: the import names the dylib it binds to.
         bound = re.findall(rf"\(undefined\) external {symbol} \(from (\S+)\)", run("/usr/bin/nm", "-gm", str(module)))
-        require(len(bound) == 1 and "multipers_core" in bound[0], f"{module.name} does not import the factory from core")
+        require(len(bound) == 1 and "multipers_core" in bound[0], f"{module.name} does not import the rows from core")
         (name,) = re.findall(r"^\s+(\S*multipers_core\S*) \(compatibility", run("/usr/bin/otool", "-L", str(module)), re.M)
         rpaths = re.findall(r"^\s+path (.+) \(offset \d+\)$", run("/usr/bin/otool", "-l", str(module)), re.M)
         candidates = [r + name.removeprefix("@rpath") for r in rpaths] if name.startswith("@rpath/") else [name]
@@ -45,9 +48,12 @@ else:
         linked = next((p for p in linked if p.exists()), None)
     else:
         symbol = FACTORY
-        require(symbol in run("nm", "-D", "--defined-only", str(core)).split(), f"{core.name} does not export the factory")
-        require(symbol in run("nm", "-D", "--undefined-only", str(module)).split(), f"{module.name} does not import the factory")
+        require(symbol in run("nm", "-D", "--defined-only", str(core)).split(), f"{core.name} does not export the rows")
+        require(symbol in run("nm", "-D", "--undefined-only", str(module)).split(), f"{module.name} does not import the rows")
         linked = re.search(r"multipers_core\S* => (\S+)", run("ldd", str(module)))
         linked = linked and Path(linked.group(1))
     require(linked is not None and linked.samefile(core), f"{module.name} loads {linked}, not {core}")
+    require(BACKEND_RTTI in run("strings", "-a", str(core)), f"{core.name} does not own the persistence backends")
+    for image in sorted(pkg.glob("_*.so")):
+        require(BACKEND_RTTI not in run("strings", "-a", str(image)), f"{image.name} instantiates a persistence backend")
 print("slicer core ownership check passed")

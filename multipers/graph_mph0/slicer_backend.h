@@ -7,8 +7,9 @@
 namespace multipers::graph_mph0 {
 
 // Independently compiled graph persistence; the worker retains its immutable
-// chain snapshot. This declaration carries neither grades nor reducer templates.
-std::unique_ptr<Gudhi::multi_persistence::Persistence_backend> make_graph_persistence_backend(
-    const Gudhi::multi_persistence::Backend_options& options);
+// chain snapshot. These declarations carry neither grades nor reducer templates.
+// Both factories create the same algorithm, without and with vineyard updates.
+std::unique_ptr<Gudhi::multi_persistence::Persistence_backend> make_graph_persistence_backend();
+std::unique_ptr<Gudhi::multi_persistence::Persistence_backend> make_graph_vineyard_persistence_backend();
 
 }  // namespace multipers::graph_mph0

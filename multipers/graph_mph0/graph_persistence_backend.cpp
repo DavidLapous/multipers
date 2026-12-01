@@ -19,11 +19,8 @@
 
 namespace multipers::graph_mph0 {
 
-using Gudhi::multi_persistence::Backend_kind;
-using Gudhi::multi_persistence::Backend_options;
 using Gudhi::multi_persistence::Cell_id;
 using Gudhi::multi_persistence::Chain_dimension;
-using Gudhi::multi_persistence::Column_policy;
 using Gudhi::multi_persistence::Endpoint_pair;
 using Gudhi::multi_persistence::Persistence_backend;
 using Gudhi::multi_persistence::Prepared_order_view;
@@ -49,6 +46,8 @@ class Graph_persistence_backend final : public Gudhi::multi_persistence::detail:
   }
 
   bool has_representatives() const noexcept override { return false; }
+
+  bool is_vineyard() const noexcept override { return vineyard_; }
 
   // Historical Graph scalar initialization/update ignores ignore_infinite for
   // both vineyard modes, but empty lifetimes are always absent. Active scalar
@@ -602,12 +601,12 @@ class Graph_persistence_backend final : public Gudhi::multi_persistence::detail:
   bool graph_initialized_ = false;
 };
 
-std::unique_ptr<Persistence_backend> make_graph_persistence_backend(const Backend_options& options) {
-  if (options.kind != Backend_kind::Graph)
-    throw std::invalid_argument("The Graph factory requires Graph backend options.");
-  if (options.column != Column_policy::UnorderedSet)
-    throw std::invalid_argument("Graph persistence supports only the UnorderedSet column policy.");
-  return std::make_unique<Graph_persistence_backend>(options.vineyard);
+std::unique_ptr<Persistence_backend> make_graph_persistence_backend() {
+  return std::make_unique<Graph_persistence_backend>(false);
+}
+
+std::unique_ptr<Persistence_backend> make_graph_vineyard_persistence_backend() {
+  return std::make_unique<Graph_persistence_backend>(true);
 }
 
 }  // namespace multipers::graph_mph0

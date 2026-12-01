@@ -170,12 +170,11 @@ multipers::hera_module_presentation_input<int> module_input_from_slicer(nb::obje
   if (!multipers::nanobind_helpers::is_slicer_instance(slicer)) {
     throw std::runtime_error("Input has to be a slicer.");
   }
-  const auto descriptor = multipers::nanobind_helpers::slicer_descriptor(slicer);
   return multipers::nanobind_helpers::visit_const_slicer(slicer, [&](const Gudhi::multi_persistence::Slicer& native) {
     if (native.get_number_of_parameters() != 2) {
       throw std::runtime_error("Matching distance only supports 2-parameter slicers.");
     }
-    if (descriptor.is_kcritical) {
+    if (native.get_filtered_complex().is_kcritical()) {
       throw std::runtime_error("Matching distance expects 1-critical minimal-presentation slicers.");
     }
 

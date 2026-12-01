@@ -64,7 +64,7 @@ nb::object build_slicer_object_from_complex(nb::handle original,
       complex, source.grade_view().scalar, kcritical.value_or(source.get_filtered_complex().is_kcritical()));
   auto config = multipers::slicer_bindings::instance_config(source);
   config.kcritical = complex.is_kcritical();
-  auto output = nb::cast(Slicer(std::move(complex), source.backend_options(), source.backend_factory()));
+  auto output = nb::cast(Slicer(std::move(complex), source.backend_factory()));
   multipers::slicer_bindings::initialize_metadata(output, config);
   return output;
 }
@@ -72,8 +72,7 @@ nb::object build_slicer_object_from_complex(nb::handle original,
 nb::object convert_slicer(nb::handle source, Grade_scalar scalar, bool kcritical) {
   const auto& native = *cast_slicer(source);
   auto complex = convert_slicer_complex(native.get_filtered_complex(), scalar, kcritical);
-  return multipers::slicer_bindings::publish(
-      Slicer(std::move(complex), native.backend_options(), native.backend_factory()), &native);
+  return multipers::slicer_bindings::publish(Slicer(std::move(complex), native.backend_factory()), &native);
 }
 
 BifiltrationMinpresDegreeBlock extract_bifiltration_minpres_degree_block(nb::handle source, int degree) {

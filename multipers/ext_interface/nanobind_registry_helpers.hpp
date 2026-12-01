@@ -28,17 +28,6 @@ using multipers::nanobind_utils::template_id_of;
 template <typename Desc>
 using simplextree_wrapper_t = typename Desc::interface_type;
 
-struct Slicer_descriptor {
-  Gudhi::multi_persistence::Grade_scalar scalar;
-  Gudhi::multi_persistence::Grade_encoding encoding;
-  bool is_kcritical;
-  bool is_vine;
-  std::string_view dtype_name;
-  std::string_view column_type;
-  std::string_view backend_type;
-  std::string_view filtration_container;
-};
-
 inline bool is_slicer_instance(nb::handle input) { return nb::isinstance<Gudhi::multi_persistence::Slicer>(input); }
 
 inline bool is_slicer_object(nb::handle input) { return is_slicer_instance(input); }
@@ -46,43 +35,6 @@ inline bool is_slicer_object(nb::handle input) { return is_slicer_instance(input
 inline Gudhi::multi_persistence::Slicer* cast_slicer(nb::handle input) {
   if (!is_slicer_instance(input)) throw nb::type_error("Expected a native Slicer instance.");
   return nb::cast<Gudhi::multi_persistence::Slicer*>(input);
-}
-
-inline Slicer_descriptor slicer_descriptor(nb::handle input) {
-  using namespace Gudhi::multi_persistence;
-  const auto& slicer = *cast_slicer(input);
-  const auto grades = slicer.grade_view();
-  const auto& options = slicer.backend_options();
-  std::string_view dtype;
-  switch (grades.scalar) {
-    case Grade_scalar::Int32:
-      dtype = "int32";
-      break;
-    case Grade_scalar::Int64:
-      dtype = "int64";
-      break;
-    case Grade_scalar::Float32:
-      dtype = "float32";
-      break;
-    case Grade_scalar::Float64:
-      dtype = "float64";
-      break;
-  }
-  const std::string_view column = options.column == Column_policy::Vector         ? "VECTOR"
-                                  : options.column == Column_policy::IntrusiveSet ? "INTRUSIVE_SET"
-                                                                                  : "UNORDERED_SET";
-  const std::string_view backend = options.kind == Backend_kind::Graph        ? "Graph"
-                                   : options.kind == Backend_kind::Cohomology ? "GudhiCohomology"
-                                   : options.matrix == Matrix_form::Chain     ? "Clement"
-                                                                              : "Matrix";
-  return {grades.scalar,
-          grades.encoding,
-          slicer.get_filtered_complex().is_kcritical(),
-          options.vineyard,
-          dtype,
-          column,
-          backend,
-          "Contiguous"};
 }
 
 template <typename Func>

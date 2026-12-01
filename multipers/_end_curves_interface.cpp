@@ -190,11 +190,9 @@ inline index_curves birth_curve_indices(const Slicer& slicer,
 
   const auto output = [&] {
     if (aida_sort) {
-      // The default backend, resolved once by the core instead of being instantiated in this image.
-      const Gudhi::multi_persistence::Backend_options options;
+      // The default backend row of the core, instead of a reducer instantiated in this image.
       Slicer sorted(slicer.get_filtered_complex().colex().complex,
-                    options,
-                    multipers::persistence_provider::backend_factory(options));
+                    multipers::persistence_provider::default_backend().factory);
       return aida_decomposition(sorted, degree, aida_sort, verbose, progress);
     }
     return aida_decomposition(slicer, degree, aida_sort, verbose, progress);
@@ -284,7 +282,8 @@ inline index_curves death_curve_indices(const Slicer& slicer,
   }
   auto complex = multipers::persistence_algebra_death_curve_contiguous_interface(slicer, degree);
   if (aida_sort) complex = complex.colex().complex;
-  const Slicer death_slicer(std::move(complex));
+  // The default backend row of the core: GUDHI's one-argument constructor would instantiate its reducer here.
+  const Slicer death_slicer(std::move(complex), multipers::persistence_provider::default_backend().factory);
 
   const auto dimensions = death_slicer.topology_view().dimensions;
   if (std::find(dimensions.begin(), dimensions.end(), degree) == dimensions.end()) {

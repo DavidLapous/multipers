@@ -24,20 +24,16 @@ namespace mpnb {
 namespace {
 
 using multipers::nanobind_helpers::is_slicer_instance;
-using multipers::nanobind_helpers::slicer_descriptor;
 using multipers::nanobind_helpers::visit_const_slicer;
 
 nb::object graph_mph0_slicer_output(Gudhi::multi_persistence::Slicer::Complex complex,
                                     std::int32_t degree,
                                     bool is_minres) {
   using namespace Gudhi::multi_persistence;
-  Backend_options options;
-  options.kind = is_minres ? Backend_kind::Matrix : Backend_kind::Graph;
-  options.vineyard = !is_minres;
-  options.column = Column_policy::UnorderedSet;
-  // Minimal resolutions use the RU matrix; presentations use the Graph provider. Both resolve in the core.
-  const auto factory = multipers::persistence_provider::backend_factory(options);
-  nb::object out = multipers::slicer_bindings::publish(Slicer(std::move(complex), options, factory));
+  namespace provider = multipers::persistence_provider;
+  // Minimal resolutions use the RU matrix; presentations use the Graph vineyard provider. Both are core rows.
+  const auto& row = is_minres ? provider::default_backend() : provider::backend("Graph", "UNORDERED_SET", true);
+  nb::object out = multipers::slicer_bindings::publish(Slicer(std::move(complex), row.factory));
   out.attr("_pres_degree") = nb::int_(degree);
   out.attr("_is_minpres") = nb::bool_(true);
   out.attr("_is_minres") = nb::bool_(is_minres);
@@ -63,10 +59,11 @@ nb::object graph_mph0_minimal_presentation(const nb::handle& slicer,
     if (nb::len(axes) != 2) throw std::invalid_argument("graph requires exactly two filtration grid axes");
     for (std::size_t p = 0; p < masks.size(); ++p) masks[p] = nb::cast<GridMask>(axes[p], false);
   }
-  const auto descriptor = slicer_descriptor(slicer);
   return visit_const_slicer(slicer, [&](const Gudhi::multi_persistence::Slicer& source) -> nb::object {
+    const bool kcritical = source.get_filtered_complex().is_kcritical();
+    const auto encoding = source.grade_view().encoding;
     const auto num_parameters = source.get_number_of_parameters();
-    if (num_parameters != 2 && !(descriptor.is_kcritical && indexed && num_parameters == 0)) {
+    if (num_parameters != 2 && !(kcritical && indexed && num_parameters == 0)) {
       throw std::invalid_argument("graph requires exactly two filtration parameters");
     }
     // Shares the immutable payload owners: replacing `source` in place cannot free them while unlocked.
@@ -90,7 +87,7 @@ nb::object graph_mph0_minimal_presentation(const nb::handle& slicer,
             },
             [&](std::size_t generator) -> std::size_t {
               const auto filtration = filtrations[generator];
-              if (descriptor.is_kcritical && filtration.is_plus_inf()) return 0;
+              if (kcritical && filtration.is_plus_inf()) return 0;
               return filtration.num_generators();
             },
             [&](std::size_t generator, std::size_t corner) -> std::optional<multipers::graph_mph0::Grade> {
@@ -98,7 +95,7 @@ nb::object graph_mph0_minimal_presentation(const nb::handle& slicer,
               if (filtration.num_parameters() != 2) {
                 throw std::invalid_argument("graph requires exactly two filtration parameters");
               }
-              if (descriptor.encoding == Gudhi::multi_persistence::Grade_encoding::Indexed) {
+              if (encoding == Gudhi::multi_persistence::Grade_encoding::Indexed) {
                 for (std::size_t p = 0; p < 2; ++p) {
                   const auto coordinate = filtration(corner, p);
                   if (coordinate == Value(-1) || coordinate == Value(-2)) {
@@ -118,7 +115,7 @@ nb::object graph_mph0_minimal_presentation(const nb::handle& slicer,
               }
               return grade;
             },
-            /*canonical_lifetimes=*/!descriptor.is_kcritical);
+            /*canonical_lifetimes=*/!kcritical);
         auto result =
             multipers::graph_mph0::compute(input, multipers::graph_mph0::Compute_options{full_resolution, false});
 

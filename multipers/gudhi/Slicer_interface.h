@@ -9,6 +9,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -33,10 +34,18 @@ struct Runtime_config {
   Grade_scalar scalar = Grade_scalar::Float64;
   bool kcritical = false;
   std::string container = "Contiguous";
-  Backend_options options;
+  // The selected row of libmultipers_core; a published Slicer carries its factory.
+  const multipers::persistence_provider::Backend* backend = &multipers::persistence_provider::default_backend();
 
-  Backend_factory factory() const { return multipers::persistence_provider::backend_factory(options); }
+  Backend_factory factory() const { return backend->factory; }
 };
+
+inline nb::str text(std::string_view value) { return nb::str(value.data(), value.size()); }
+
+// The core row whose factory the slicer carries.
+inline const multipers::persistence_provider::Backend& backend_row(const Slicer& slicer) {
+  return multipers::persistence_provider::backend(slicer.backend_factory());
+}
 
 inline const char* scalar_name(Grade_scalar scalar) {
   switch (scalar) {
@@ -50,22 +59,6 @@ inline const char* scalar_name(Grade_scalar scalar) {
       return "float64";
   }
   throw std::invalid_argument("Unsupported grade scalar.");
-}
-
-inline std::string backend_name(const Backend_options& options) {
-  return multipers::persistence_provider::provider_name(options);
-}
-
-inline const char* column_name(Column_policy column) {
-  switch (column) {
-    case Column_policy::UnorderedSet:
-      return "UNORDERED_SET";
-    case Column_policy::Vector:
-      return "VECTOR";
-    case Column_policy::IntrusiveSet:
-      return "INTRUSIVE_SET";
-  }
-  throw std::invalid_argument("Unsupported column policy.");
 }
 
 inline Runtime_config parse_config(bool vine,
@@ -85,29 +78,23 @@ inline Runtime_config parse_config(bool vine,
   else if (name != "float64")
     throw nb::value_error("Unimplemented slicer dtype.");
   using multipers::nanobind_utils::lowercase_copy;
+  namespace provider = multipers::persistence_provider;
   column = lowercase_copy(column);
   container = lowercase_copy(container);
-  Column_policy column_policy = Column_policy::UnorderedSet;
-  if (column == "unordered_set")
-    column_policy = Column_policy::UnorderedSet;
-  else if (column == "vector")
-    column_policy = Column_policy::Vector;
-  else if (column == "intrusive_set")
-    column_policy = Column_policy::IntrusiveSet;
-  else
+  const auto rows = provider::backends();
+  if (std::none_of(rows.begin(), rows.end(), [&](const provider::Backend& row) {
+        return lowercase_copy(std::string(row.column)) == column;
+      }))
     throw nb::value_error("Unimplemented slicer column policy.");
-  // Provider name, matrix form and vineyard policy are shared with experimental sessions.
-  result.options = multipers::persistence_provider::resolve_backend(backend, vine);
-  result.options.column = column_policy;
+  // Provider name, vineyard mode and column select one enabled row; nothing falls back to another.
+  result.backend = &provider::backend(backend, column, vine);
   if (container == "contiguous" || container == "flat" || container == "flat_container")
     result.container = "Contiguous";
   else if (container == "multi_critical" || container == "dynamic" || container == "nested_container")
     result.container = "Multi_critical";
   else
     throw nb::value_error("Unimplemented slicer filtration container.");
-  if (result.options.kind != Backend_kind::Matrix && result.options.column != Column_policy::UnorderedSet)
-    throw nb::value_error("Graph and GudhiCohomology require UNORDERED_SET columns.");
-  if (result.options.kind == Backend_kind::Graph &&
+  if (result.backend->name == "Graph" &&
       (result.scalar == Grade_scalar::Int64 || result.scalar == Grade_scalar::Float32))
     throw nb::value_error("Unimplemented graph slicer grade configuration.");
   result.kcritical = kcritical;
@@ -117,10 +104,10 @@ inline Runtime_config parse_config(bool vine,
 inline nb::dict config_dict(const Runtime_config& config) {
   nb::dict result;
   result["dtype"] = scalar_name(config.scalar);
-  result["is_vineyard"] = config.options.vineyard;
+  result["is_vineyard"] = config.backend->vineyard;
   result["is_k_critical"] = config.kcritical;
-  result["col"] = column_name(config.options.column);
-  result["pers_backend"] = backend_name(config.options);
+  result["col"] = text(config.backend->column);
+  result["pers_backend"] = text(config.backend->name);
   result["filtration_container"] = config.container;
   return result;
 }
@@ -129,7 +116,7 @@ inline Runtime_config instance_config(const Slicer& slicer) {
   Runtime_config result;
   result.scalar = slicer.grade_view().scalar;
   result.kcritical = slicer.get_filtered_complex().is_kcritical();
-  result.options = slicer.backend_options();
+  result.backend = &backend_row(slicer);
   auto self = nb::find(&slicer);
   if (self.is_valid() && nb::hasattr(self, "_filtration_container"))
     result.container = nb::cast<std::string>(self.attr("_filtration_container"));
