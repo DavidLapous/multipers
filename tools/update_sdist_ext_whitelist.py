@@ -31,7 +31,6 @@ def _config_only_ext_files(root: Path) -> set[str]:
         # Source builds generate build-local patch overlays from these tracked
         # inputs before compiling vendored backends.
         "ext/patches/generate_ext_patches.py",
-        "ext/patches/gudhi_slice_sweep_blocks.patch",
         "ext/patches/function_delaunay_runtime_logs.patch",
         "ext/patches/deg_rips_edge_copy_reducer.patch",
         "ext/patches/mpfree_features.patch",

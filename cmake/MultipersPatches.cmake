@@ -8,7 +8,6 @@ set(MULTIPERS_TRACKED_MULTI_CRITICAL_LOG_PATCH_FILE "${MULTIPERS_EXT_PATCH_DIR}/
 set(MULTIPERS_TRACKED_MULTI_CRITICAL_FEATURES_PATCH_FILE "${MULTIPERS_EXT_PATCH_DIR}/multi_critical_features.patch")
 set(MULTIPERS_TRACKED_DEG_RIPS_OPTIMIZATION_PATCH_FILE "${MULTIPERS_EXT_PATCH_DIR}/deg_rips_edge_copy_reducer.patch")
 set(MULTIPERS_TRACKED_2PAC_HOMOLOGY_PATCH_FILE "${MULTIPERS_EXT_PATCH_DIR}/twopac_ordinary_homology.patch")
-set(MULTIPERS_TRACKED_GUDHI_SLICE_SWEEP_PATCH_FILE "${MULTIPERS_EXT_PATCH_DIR}/gudhi_slice_sweep_blocks.patch")
 
 function(multipers_add_generated_patch_file target_name library_name output_path output_var)
   cmake_parse_arguments(PARSE_ARGV 4 PATCH "" "SOURCE_ROOT" "")
@@ -94,7 +93,7 @@ function(multipers_add_refresh_patch_target target_name library_name output_path
   )
 endfunction()
 
-# GUDHI's sweep overlay and enabled external overlays use the patch executable.
+# Only effectively enabled overlays (2PAC included) apply patches, so only they require `patch`.
 function(multipers_add_generated_patch_overlay target_name library_name patch_paths library_relative_root overlay_root_var)
   find_program(MULTIPERS_PATCH_EXECUTABLE patch REQUIRED)
   cmake_parse_arguments(PARSE_ARGV 5 OVERLAY "" "SOURCE_ROOT" "BYPRODUCTS")
@@ -154,14 +153,6 @@ file(GLOB MULTIPERS_FUNCTION_DELAUNAY_LOG_PATCH_INPUTS CONFIGURE_DEPENDS
 file(GLOB MULTIPERS_MUPHASA_LOG_PATCH_INPUTS CONFIGURE_DEPENDS
   "${MULTIPERS_MUPHASA_SOURCE_DIR}/mph/*.cpp"
   "${MULTIPERS_MUPHASA_SOURCE_DIR}/mph/*.h"
-)
-
-multipers_add_generated_patch_file(
-  multipers_generate_gudhi_slice_sweep_patch gudhi_slice_sweep
-  "${MULTIPERS_GENERATED_EXT_PATCH_DIR}/gudhi_slice_sweep_blocks.patch"
-  MULTIPERS_GUDHI_SLICE_SWEEP_PATCH_FILE
-  "${MULTIPERS_GUDHI_SOURCE_DIR}/src/Multi_persistence/include/gudhi/Multi_persistence/slice_sweep.h"
-  SOURCE_ROOT "${MULTIPERS_GUDHI_SOURCE_DIR}"
 )
 
 multipers_add_optional_generated_patch(
@@ -260,7 +251,6 @@ multipers_add_refresh_patch_target(multipers_refresh_2pac_homology_patch 2pac
 add_custom_target(multipers_generate_ext_patches)
 add_custom_target(
   multipers_check_ext_patches
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_GUDHI_SLICE_SWEEP_PATCH_FILE}" "${MULTIPERS_TRACKED_GUDHI_SLICE_SWEEP_PATCH_FILE}"
   COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MPFREE_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_MPFREE_LOG_PATCH_FILE}"
   COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MPFREE_FEATURES_PATCH_FILE}" "${MULTIPERS_TRACKED_MPFREE_FEATURES_PATCH_FILE}"
   COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MUPHASA_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_MUPHASA_LOG_PATCH_FILE}"
@@ -272,7 +262,6 @@ add_custom_target(
   VERBATIM
 )
 set(_multipers_patch_targets
-  multipers_generate_gudhi_slice_sweep_patch
   multipers_generate_mpfree_log_patch
   multipers_generate_mpfree_features_patch
   multipers_generate_muphasa_log_patch
@@ -284,25 +273,6 @@ set(_multipers_patch_targets
 )
 add_dependencies(multipers_generate_ext_patches ${_multipers_patch_targets})
 add_dependencies(multipers_check_ext_patches ${_multipers_patch_targets})
-
-# A focused check also works when unrelated optional submodules are not initialized.
-add_custom_target(multipers_check_gudhi_slice_sweep_patch
-  COMMAND "${CMAKE_COMMAND}" -E compare_files
-    "${MULTIPERS_GUDHI_SLICE_SWEEP_PATCH_FILE}" "${MULTIPERS_TRACKED_GUDHI_SLICE_SWEEP_PATCH_FILE}"
-  DEPENDS multipers_generate_gudhi_slice_sweep_patch
-  VERBATIM
-)
-
-multipers_add_generated_patch_overlay(
-  multipers_gudhi_slice_sweep_overlay gudhi_slice_sweep
-  "${MULTIPERS_GUDHI_SLICE_SWEEP_PATCH_FILE}" ext/gudhi-devel MULTIPERS_GUDHI_SLICE_SWEEP_OVERLAY_ROOT
-  SOURCE_ROOT "${MULTIPERS_GUDHI_SOURCE_DIR}"
-  BYPRODUCTS "${CMAKE_BINARY_DIR}/patched_ext/gudhi_slice_sweep/ext/gudhi-devel/src/Multi_persistence/include/gudhi/Multi_persistence/slice_sweep.h"
-)
-add_dependencies(multipers_gudhi multipers_gudhi_slice_sweep_overlay)
-target_include_directories(multipers_gudhi BEFORE INTERFACE
-  "${MULTIPERS_GUDHI_SLICE_SWEEP_OVERLAY_ROOT}/ext/gudhi-devel/src/Multi_persistence/include"
-)
 
 set(_multi_critical_patches "${MULTIPERS_MULTI_CRITICAL_LOG_PATCH_FILE}" "${MULTIPERS_MULTI_CRITICAL_FEATURES_PATCH_FILE}")
 multipers_add_optional_patch_overlay(
