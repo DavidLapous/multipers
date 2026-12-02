@@ -7,6 +7,33 @@ permissions:
   contents: read
 
 jobs:
+  slicer:
+    name: Slicer (Debug, TBB ${{ matrix.tbb }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        tbb: ["ON", "OFF"]
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+    - name: Initialize GUDHI
+      run: git submodule update --init ext/gudhi-devel
+    - name: Install C++ test dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ninja-build libboost-all-dev libtbb-dev libgmp-dev
+    - name: Build Slicer tests with checks enabled
+      run: |
+        cmake -S ext/gudhi-devel -B build/slicer -G Ninja \
+          -DCMAKE_BUILD_TYPE=Debug \
+          -DWITH_GUDHI_PYTHON=OFF \
+          -DWITH_GUDHI_UTILITIES=OFF \
+          -DWITH_GUDHI_GUDHUI=OFF \
+          -DWITH_GUDHI_USE_TBB=${{ matrix.tbb }}
+        cmake --build build/slicer --target Multi_persistence_slicer_unit_test --parallel 2
+    - name: Run Slicer tests
+      run: ctest --test-dir build/slicer -R '^Multi_persistence_slicer_unit_test$' --output-on-failure
   create_sources:
     name: Create source dist
     runs-on: ubuntu-latest
