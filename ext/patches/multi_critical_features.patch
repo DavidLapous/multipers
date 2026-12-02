@@ -29,6 +29,15 @@
  		return;
  	    }
  	    int next_copy=0;
+@@ -366,7 +376,7 @@
+ 	Grade grade;
+ 	std::vector<index> boundary;
+ 	index copy_of;
+-	index copy_idx;
++	index copy_idx{};
+ 	// Can be a copy of a generator or a relation joining two copies
+ 	Type type;
+ 	Output_simplex() {}
 @@ -447,8 +457,284 @@
        }
        

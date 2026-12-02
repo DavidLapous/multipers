@@ -337,6 +337,12 @@ namespace multi_critical {
 def _patch_multi_critical_free_resolution(text: str, rel_path: Path) -> str:
     text = _replace_once(
         text,
+        "\tindex copy_idx;\n",
+        "\tindex copy_idx{};\n",
+        rel_path,
+    )
+    text = _replace_once(
+        text,
         r"""    struct Grade_sorter {
 
 	std::vector<Output_simplex>& data;
