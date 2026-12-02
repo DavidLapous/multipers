@@ -9,8 +9,12 @@ The following commands should provide a working environment
 
 .. code-block:: bash
 
-  micromamba install python=3.12 gudhi>=3.10 numpy>=2  libboost tbb pytest pot scikit-learn matplotlib joblib tqdm scipy cmake ninja -c conda-forge
+  micromamba install python=3.12 gudhi>=3.10 numpy>=2  libboost tbb pytest pot scikit-learn matplotlib joblib tqdm scipy cmake ninja patch -c conda-forge
   pip install pykeops filtration-domination --upgrade
+
+On Windows, omit ``patch`` from the conda command and use the copy supplied by
+Git for Windows. Add its ``usr/bin`` directory to ``PATH`` when building from
+PowerShell; Git Bash already includes it.
 
 Source builds require the Ninja generator. If you do not already have a compiler toolchain,
 install one in the same environment, for example:
@@ -59,6 +63,19 @@ auto-applies generated runtime-log patch overlays from:
 
 onto build-local header overlays before compiling the native extensions. The
 vendored checkouts under ``ext/`` are not edited in place.
+The same overlay mechanism applies ``ext/patches/gudhi_slice_sweep_blocks.patch``
+to the pinned GUDHI slice sweep. With TBB and ``n_jobs != 1``, vineyard queries
+for rank and Hilbert invariants split the ordered slices into contiguous blocks.
+Each block initializes its own worker and retains vineyard updates inside the
+block. ``n_jobs=1`` and builds without TBB keep the sequential sweep. The block
+count is bounded by the slice count and the arena concurrency. Each concurrent
+block keeps a separate persistence matrix; small queries or memory-bound inputs
+can benefit from fewer jobs. This scheduling preserves numerical invariants;
+vine identities are local to each block. It does not change the separate module
+approximation or ``persistence_on_lines`` traversal.
+The standalone correctness and performance harness is documented in
+``benchmarks/slice_sweep/README.md``.
+
 Vendored log patch workflow lives under ``ext/patches/``. Generate the tracked
 patch artifacts from a configured build tree with:
 

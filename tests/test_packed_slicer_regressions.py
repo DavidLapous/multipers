@@ -17,6 +17,38 @@ def _tree(dtype):
     return st
 
 
+@pytest.mark.parametrize("parameters", [2, 3])
+@pytest.mark.parametrize("invariant", ["hilbert", "rank"])
+@pytest.mark.parametrize("backend", ["Matrix", "Clement", "Graph"])
+def test_vineyard_sweep_jobs_preserve_exact_signed_measure(parameters, invariant, backend):
+    if backend not in mps.available_pers_backend:
+        pytest.skip(f"{backend} provider unavailable")
+    boundaries = [[], [], [], [0, 1], [1, 2], [0, 2], [3, 4, 5]]
+    dimensions = [0, 0, 0, 1, 1, 1, 2]
+    grades = [[0, 2], [1, 1], [2, 0], [1, 2], [2, 1], [2, 2], [3, 3]]
+    if parameters == 3:
+        grades = [row + [dimension] for row, dimension in zip(grades, dimensions)]
+    degrees = [0, 1]
+    if backend == "Graph":
+        boundaries, dimensions, grades = boundaries[:6], dimensions[:6], grades[:6]
+        degrees = [0]  # Graph's vineyard provider computes H0 on the graph basis.
+    vine = mp.Slicer(return_type_only=True, vineyard=True, backend=backend)(boundaries, dimensions, grades)
+    independent = mp.Slicer(vine, vineyard=False, backend="GudhiCohomology")
+    grid = tuple(np.arange(6, dtype=np.float64) for _ in range(parameters))
+
+    def measures(slicer, jobs):
+        result = mp.signed_measure(
+            slicer, grid=grid, degrees=degrees, invariant=invariant, n_jobs=jobs, clean=True
+        )
+        return [dict(zip(map(tuple, points), weights)) for points, weights in result]
+
+    expected = measures(independent, 1)
+    original = np.array(vine.get_filtrations(), copy=True)
+    for jobs in (1, 2, 3, 0, -1):
+        assert measures(vine, jobs) == expected
+    np.testing.assert_array_equal(vine.get_filtrations(), original)
+
+
 def _graph_slicer(scale=1.0, n=4000, m=12000):
     rng = np.random.default_rng(0)
     edges = rng.integers(0, n, size=(m, 2))

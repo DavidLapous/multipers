@@ -1248,7 +1248,52 @@ def _deg_rips_targets() -> dict[Path, str]:
     )
 
 
+def _gudhi_slice_sweep_targets(source_root: Path | None = None) -> dict[Path, str]:
+    rel_path = Path("ext/gudhi-devel/src/Multi_persistence/include/gudhi/Multi_persistence/slice_sweep.h")
+    root = REPO_ROOT / "ext/gudhi-devel" if source_root is None else source_root
+    text = (root / rel_path.relative_to("ext/gudhi-devel")).read_text()
+    text = _replace_once(
+        text,
+        """   * With TBB, the paths are split into contiguous chunks which are processed in parallel, each thread working on
+   * its own fresh worker. Vine persistence (which needs consecutive paths to be close to each other) and n_jobs == 1
+   * process the paths sequentially, in order, with one private worker. Therefore, @p on_path has to be thread safe.
+""",
+        """   * With TBB and n_jobs != 1, ordinary persistence uses private workers per thread. Vineyard persistence uses
+   * one fresh worker per contiguous block, processing each block in order. Only the barcode values, not vine
+   * identities across block boundaries, are retained. n_jobs == 1 and builds without TBB remain sequential.
+   * Therefore, @p on_path has to be thread safe.
+""",
+        rel_path,
+    )
+    text = _replace_once(
+        text,
+        "#ifdef GUDHI_USE_TBB\n      if (!slicer_->is_vineyard() && nJobs_ != 1) {",
+        """#ifdef GUDHI_USE_TBB
+      if (slicer_->is_vineyard() && nJobs_ != 1 && nbPaths > 1) {
+        tbb::task_arena arena(nJobs_ > 0 ? nJobs_ : tbb::task_arena::automatic);
+        arena.execute([&] {
+          const auto blocks = std::min(nbPaths, static_cast<std::size_t>(arena.max_concurrency()));
+          tbb::parallel_for(std::size_t{0}, blocks, [&](std::size_t block) {
+            // A thread may execute disjoint blocks: persistence belongs to the block, not the thread.
+            const auto begin = block * (nbPaths / blocks) + std::min(block, nbPaths % blocks);
+            const auto end = begin + nbPaths / blocks + (block < nbPaths % blocks);
+            Worker pathWorker{slicer_->fresh_worker(), &values};
+            visit(pathWorker, begin, end);
+          });
+        });
+        return;
+      }
+      if (!slicer_->is_vineyard() && nJobs_ != 1) {""",
+        rel_path,
+    )
+    return {rel_path: text}
+
+
 GENERATORS = {
+    "gudhi_slice_sweep": (
+        _gudhi_slice_sweep_targets,
+        PATCH_DIR / "gudhi_slice_sweep_blocks.patch",
+    ),
     "2pac": (
         _twopac_targets,
         PATCH_DIR / "twopac_ordinary_homology.patch",
@@ -1285,12 +1330,13 @@ GENERATORS = {
 
 SOURCE_ROOT_PREFIXES = {
     "2pac": Path("ext/2pac"),
+    "gudhi_slice_sweep": Path("ext/gudhi-devel"),
 }
 
 
 def _build_patch(library: str, source_root: Path | None = None) -> str:
     if source_root is not None and library not in SOURCE_ROOT_PREFIXES:
-        raise ValueError("--source-root supports only the 2pac generator")
+        raise ValueError("--source-root supports only: " + ", ".join(SOURCE_ROOT_PREFIXES))
     target_fn, _ = GENERATORS[library]
     targets = target_fn() if source_root is None else target_fn(source_root)
     outputs = []
@@ -1326,7 +1372,7 @@ def main(argv: list[str] | None = None) -> int:
         "--source-root",
         type=Path,
         default=None,
-        help="Configured source directory for 2pac",
+        help="Configured source directory for 2pac or gudhi_slice_sweep",
     )
     args = parser.parse_args(argv)
 

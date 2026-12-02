@@ -42,6 +42,7 @@ Available targets:
 | `multi_critical_logs` | `multi_critical_runtime_logs.patch` | Log gating |
 | `multi_critical_features` | `multi_critical_features.patch` | Features |
 | `deg_rips` | `deg_rips_edge_copy_reducer.patch` | Optimization |
+| `gudhi_slice_sweep` | `gudhi_slice_sweep_blocks.patch` | Contiguous-block vineyard scheduling for rank/Hilbert |
 
 Example:
 
