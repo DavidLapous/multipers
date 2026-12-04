@@ -857,16 +857,16 @@ def DegreeRips(
     https://bitbucket.org/mkerber/deg_rips
     """
 
-    if collapse is not None:
-        if collapse < 0:
-            raise ValueError("`collapse` must be nonnegative or None.")
-        backend = "deg_rips"
-
     backend = str(backend).lower()
     if backend not in {"multipers", "deg_rips"}:
         raise ValueError(
             f"Invalid DegreeRips backend {backend!r}. Expected 'multipers' or 'deg_rips'."
         )
+    if collapse is not None:
+        if collapse < 0:
+            raise ValueError("`collapse` must be nonnegative or None.")
+        backend = "deg_rips"
+
     if backend == "deg_rips" and simplex_tree is not None:
         raise ValueError(
             "The 'deg_rips' DegreeRips backend only supports points= or distance_matrix= for now."
