@@ -58,6 +58,9 @@ def signed_measure(
      - invariant: The invariant to use, either "hilbert", "rank", or "euler".
      - plot:bool, plots the computed measures if true.
      - n_jobs:int, number of jobs. Defaults to #cpu.
+       Vineyard rank/Hilbert sweeps use contiguous blocks, each with its own
+       initialization and incremental updates. Set n_jobs=1 for one sequential
+       trajectory; more jobs retain more persistence matrices in memory.
      - verbose:bool, prints c++ logs.
       - expand_collapse: when computing Hilbert from a simplextree, expand the
         copied complex up to max(degrees) + 1 before conversion to a slicer.
