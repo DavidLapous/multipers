@@ -385,14 +385,13 @@ def _persistence_on_lines(
         basepoints, directions = _bp_dir_to_2d(basepoints, directions, api)
 
         if self.is_kcritical:
-            coordinate_inf = [len(axis) for axis in self.filtration_grid]
             filtration_indptr, points = self.get_filtrations(packed=True)
             if np.any(filtration_indptr[1:] == filtration_indptr[:-1]):
                 raise ValueError("Multicritical generators must have a critical grade.")
-            fil = evaluate_in_grid(
-                points.astype(np.int64, copy=False),
+            fil = _grid_values(
+                points,
                 self.filtration_grid,
-                input_inf_value=coordinate_inf,
+                self._grade_encoding == "indexed",
             )
             return _coordinate_persistence_on_kcritical_lines(
                 self,
