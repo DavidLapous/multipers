@@ -21,10 +21,13 @@ Pick a point cloud that has diffuse noise, or on which the sampling measure has 
 
 Then, one can define a two-parameter grid (filtration) of topological spaces (on the left) from a point cloud :math:`P` on which we compute the persistence of some topological structures (here cycles).
 
-The filtration :math:`X`, indexed over a radius parameter :math:`r` and a codensity parameter :math:`s` is defined as follows:
+Let :math:`c(p)` be a codensity score, with smaller values for denser points.
+The filtration :math:`X` uses offset radius :math:`r` and codensity threshold
+:math:`s`.
 
 .. math::
-  X_{r,s} = \bigcup_{x \in P, \, \mathrm{density}(x) \ge s} B(x,r) = \{ x\in \mathbb R^2 \mid \exists p \in P, \, \mathrm{density}(p) \ge s \text{ and } d(x,p) \le r \}
+  X_{r,s} = \bigcup_{p \in P,\, c(p)\le s} B(p,r)
+  = \{x\in\mathbb{R}^2\mid \exists p\in P,\ c(p)\le s,\ d(x,p)\le r\}.
 
 The green shape on the left represents the lifetime of the biggest annulus. On the right, each cycle appearing on the left gets a colored shape (the color is only a label), and the shape of this colored shape represents the lifetime of this cycle in this two-parameter grid.
 
@@ -56,26 +59,17 @@ We also provide several other descriptors. In the following example from the sam
   :alt: alt text
 
 
-Quickstart 
-************
-`multipers` is available on `PyPI <https://pypi.org/project/multipers/>`_, install it using
+Quickstart
+**********
+
+Install the published package in your Python environment:
 
 .. code-block:: bash
 
-  pip install multipers
+   python -m pip install multipers
 
-some dependencies are needed. The following ones should be enough.
-
-.. code-block:: bash
-
-  conda create -n python311
-  conda activate python311
-  conda install python=3.11 numpy matplotlib gudhi scikit-learn scipy tqdm shapely -c conda-forge
-  pip install filtration-domination pykeops --upgrade
-
-Not working ? Try installing it `from source <compilation.html>`_.
-
-You are now ready to compute invariants on multifiltered topological spaces !
+For an upcoming version or when a dependency has no compatible PyPI wheel,
+see :doc:`compilation`.
 
 Citation
 ********
@@ -137,6 +131,7 @@ For theoretical references:
   notebooks/filtrations/rips
   notebooks/filtrations/function_delaunay
   notebooks/filtrations/delaunay_core_bifiltration
+  notebooks/filtrations/mcbif_toy_examples
   notebooks/filtrations/cubical
   notebooks/filtrations/degree_rips_interface
   notebooks/filtrations/rhomboid_bifiltration
@@ -158,6 +153,7 @@ For theoretical references:
   notebooks/invariants/signed_measure
   notebooks/invariants/fibered_barcode
   notebooks/invariants/projected_barcode
+  notebooks/invariants/skyscraper_filtered_landscape
   notebooks/invariants/birth_curves
   notebooks/invariants/betti_table
   notebooks/invariants/module_approximation
@@ -177,6 +173,7 @@ For theoretical references:
   notebooks/example_zoo/graph_classification
   notebooks/example_zoo/molecular_embedding
   notebooks/example_zoo/immuno_img
+  notebooks/example_zoo/mcbif_wild_mice
   notebooks/example_zoo/barcode_from_rank_signed_measure
 
 .. toctree::

@@ -4,52 +4,52 @@ Compilation from sources
 `multipers` compilation
 ***********************
 
-To build from the source files, some more dependencies are needed.
-The following commands should provide a working environment
+Use a C++20 toolchain, CMake and Ninja. For a full-feature build on Linux or
+macOS, create a separate conda-forge environment:
 
 .. code-block:: bash
 
-  micromamba install python=3.12 gudhi>=3.10 numpy>=2  libboost tbb pytest pot scikit-learn matplotlib joblib tqdm scipy cmake ninja -c conda-forge
-  pip install pykeops filtration-domination --upgrade
+   micromamba create -n multipers-build -c conda-forge \
+     python=3.13 pip pytest 'gudhi>=3.13' 'numpy>=2' \
+     cmake ninja cxx-compiler libboost-devel tbb-devel llvm-openmp \
+     cgal-cpp gmp mpfr eigen
+   micromamba activate multipers-build
 
-Source builds require the Ninja generator. If you do not already have a compiler toolchain,
-install one in the same environment, for example:
-
-.. code-block:: bash
-
-   micromamba install cxx-compiler -c conda-forge
-
-Then clone the repository and pip install it.
+Clone with the bundled native backends and install:
 
 .. code-block:: bash
 
-  git clone https://github.com/DavidLapous/multipers
-  cd multipers
-  pip install . 
+   git clone --recurse-submodules https://github.com/DavidLapous/multipers.git
+   cd multipers
+   python -m pip install .
 
-  # or with cmake
+In an existing clone, use ``git submodule update --init --recursive`` first.
+The Python GUDHI package is a runtime dependency; it does not replace the
+GUDHI headers in the checkout. On a Python/platform combination without a
+compatible PyPI GUDHI wheel, install GUDHI with conda-forge first.
 
-  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-  cmake --build build --parallel # this may take some time
-  cp build/compile_commands.json ./compile_commands.json
-  pip install --no-build-isolation .
+For native development, configure and build directly if you want a compilation
+database for your editor:
 
+.. code-block:: bash
 
-  # tests
-  for f in tests/test_*.py; do pytest "$f" || break; done
+   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+   cmake --build build --parallel
 
-The exported ``compile_commands.json`` records each backend interface flag as
-an explicit ``0`` or ``1`` definition (for example
-``MULTIPERS_DISABLE_MPFREE_INTERFACE=0``), which helps ``clangd`` follow the
-same preprocessor paths as the configured build.
-The shared ``multipers/ext_interface`` runtime translation unit also carries the
-optional backend include directories so ``clangd`` can evaluate
-``__has_include(...)`` checks in those headers the same way as the configured
-build.
+Testing
+*******
 
+Run the tests against the installed package:
 
-For ``mpfree``, ``multi_critical``, and ``function_delaunay``, build 
-auto-applies generated runtime-log patch overlays from:
+.. code-block:: bash
+
+   (cd tests && PYTHONPATH="" python -m pytest -rv .)
+
+External patches
+****************
+
+For ``mpfree``, ``multi_critical``, and ``function_delaunay``, the build
+automatically applies generated runtime-log patch overlays from:
 
 .. code-block:: bash
 
@@ -66,66 +66,25 @@ patch artifacts from a configured build tree with:
 
   cmake --build build --target multipers_generate_ext_patches
 
-Normal native builds also pull those generated patch files in as dependencies
-before the patch-overlay steps. Direct script regen still works for one-off
-single-backend updates:
+Normal builds generate and apply overlays in the build tree; they do not
+rewrite the tracked patch files. To refresh a tracked patch explicitly:
 
 .. code-block:: bash
 
-  python ext/patches/generate_log_patch.py function_delaunay
-  python ext/patches/generate_log_patch.py mpfree
-  python ext/patches/generate_log_patch.py multi_critical
-
-
-**In particular,** if you use an old version of macOS, the clang compiler may fail to compile multipers if
-the `aligned-new` compiler optimization is enabled; in that case, pass the following flags during configure/build.
-
-.. code-block:: bash
-
-  CXXFLAGS="-fno-aligned-new" CFLAGS="-fno-aligned-new" cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-  cmake --build build --parallel
-
-External libraries
-******************
-
-External libraries are tracked as git submodules under ``ext/``.
-Initialize them before building:
-
-.. code-block:: bash
-
-  git submodule update --init --recursive
-
-Some external tools may still be useful as standalone binaries in your conda environment,
-for example `mpfree` and `function_delaunay` fallback paths.
-
-In the same conda environment as above, execute
-
-.. code-block:: bash
-   
-  # more dependencies are needed
-  micromamba install llvm-openmp cgal cgal-cpp gmp mpfr eigen cmake ninja -c conda-forge
-
-  # mpfree (standalone binary, optional fallback)
-  cd ext/mpfree
-  cmake -S . -B build -G Ninja
-  cmake --build build --parallel
-  cp build/mpfree $CONDA_PREFIX/bin/
-  cd .. 
-  
-  # function_delaunay (standalone binary, optional fallback)
-  cd function_delaunay
-  sed -i "8i find_package(Eigen3 3.3 REQUIRED NO_MODULE)\nlink_libraries(Eigen3::Eigen)\n" CMakeLists.txt
-  cmake -S . -B build -G Ninja
-  cmake --build build --parallel
-  cp build/main $CONDA_PREFIX/bin/function_delaunay
-  cd ..
-
+  python ext/patches/generate_ext_patches.py function_delaunay
+  python ext/patches/generate_ext_patches.py mpfree
+  python ext/patches/generate_ext_patches.py multi_critical_logs
 
 Licensing of full-feature builds
 ********************************
 
 When building `multipers` with the compiled external interfaces enabled
-(`AIDA`, `Persistence-Algebra`, `function_delaunay`, `mpfree`, `multi_critical`, `multi_chunk`),
+(`AIDA <https://github.com/JanJend/AIDA>`__,
+`Persistence-Algebra <https://github.com/JanJend/Persistence-Algebra>`__,
+`function_delaunay <https://bitbucket.org/mkerber/function_delaunay/>`__,
+`mpfree <https://bitbucket.org/mkerber/mpfree/>`__,
+`multi_critical <https://bitbucket.org/mkerber/multi_critical/>`__,
+`multi_chunk <https://bitbucket.org/mkerber/multi_chunk/>`__),
 the resulting distribution is provided under **GPL-3.0-or-later**.
 
 See `THIRD_PARTY_NOTICES.md` at the repository root for the list of third-party components,
