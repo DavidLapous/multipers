@@ -117,7 +117,7 @@ def SimplexTreeMulti(
     from multipers.slicer import is_slicer
 
     if is_slicer(input, allow_minpres=False):
-        return cls(
+        out = cls(
             input,
             max_dim=max_dim,
             num_parameters=(
@@ -126,6 +126,9 @@ def SimplexTreeMulti(
                 else num_parameters
             ),
         )
+        if out.num_parameters == input.num_parameters:
+            out.filtration_grid = input.filtration_grid
+        return out
 
     if isinstance(input, gd.SimplexTree):
         if num_parameters <= 0:

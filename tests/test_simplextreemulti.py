@@ -248,6 +248,27 @@ def test_serialize():
     )
 
 
+def test_slicer_to_simplextree_preserves_filtration_grid():
+    grades = np.array([[10.0, 100.0], [20.0, 200.0], [30.0, 400.0]])
+    slicer = mp.Slicer(return_type_only=True)(
+        [[], [], [0, 1]], np.array([0, 0, 1], dtype=np.int32), grades
+    ).grid_squeeze()
+
+    tree = mp.SimplexTreeMulti(slicer)
+    simplices = ([0], [1], [0, 1])
+    np.testing.assert_array_equal(
+        [tree.filtration(simplex) for simplex in simplices], slicer.get_filtrations()
+    )
+    assert tree.is_squeezed
+    for actual, expected in zip(tree.filtration_grid, slicer.filtration_grid, strict=True):
+        np.testing.assert_array_equal(actual, expected)
+
+    expanded = tree.unsqueeze()
+    np.testing.assert_array_equal(
+        [expanded.filtration(simplex) for simplex in simplices], grades
+    )
+
+
 def test_simplextree_unsqueeze_roundtrip_random_st():
     np.random.seed(0)
     st = random_st(npts=12, num_parameters=3, max_dim=2)
