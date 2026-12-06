@@ -990,7 +990,7 @@ def DegreeRips(
                 whole_edge_iterations=0 if collapse is None else collapse,
                 edge_copy_iterations=0 if collapse is None else collapse,
                 use_domination_for_whole_edge_removal=collapse is not None,
-                use_domination_for_edge_copy_removal=collapse is not None,
+                use_domination_for_edge_copy_removal=False,
                 min_scale=0.0,
                 verbose=verbose,
             )
