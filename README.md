@@ -9,7 +9,7 @@ This library aims to provide easy to use and performant strategies for applied m
 | Source | Version | Downloads | Platforms | 
 | --- | --- | --- | --- | 
 | [![Conda Recipe](https://img.shields.io/badge/conda-recipe-green.svg)](https://github.com/conda-forge/multipers-feedstock)| [![Conda Version](https://img.shields.io/conda/vn/conda-forge/multipers.svg)](https://anaconda.org/conda-forge/multipers) |  [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/multipers.svg)](https://anaconda.org/conda-forge/multipers) |[![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/multipers.svg)](https://anaconda.org/conda-forge/multipers) | 
-| [![pip Recipe](https://img.shields.io/badge/pip-package-green.svg)](https:///pypi.org/project/multipers) | [![PyPI](https://img.shields.io/pypi/v/multipers?color=green)](https://pypi.org/project/multipers) | [![ pip downloads](https://static.pepy.tech/badge/multipers)](https://pepy.tech/project/multipers) | | 
+| [![pip Recipe](https://img.shields.io/badge/pip-package-green.svg)](https://pypi.org/project/multipers) | [![PyPI](https://img.shields.io/pypi/v/multipers?color=green)](https://pypi.org/project/multipers) | [![ pip downloads](https://static.pepy.tech/badge/multipers)](https://pepy.tech/project/multipers) | |
 
 
 
@@ -46,7 +46,7 @@ This library features a bunch of different functions and helpers. See below for 
 
 See the [invariants and distances in the documentation](https://davidlapous.github.io/multipers/index.html) for current APIs and examples.
 
- - [x] [GUDHI](https://gudhi.inria.fr/): the [bundled GUDHI fork](https://github.com/DavidLapous/gudhi-devel-multi) provides the packed persistence core used by the Slicer.
+ - [x] [GUDHI](https://gudhi.inria.fr/).
  - [x] [[Multiparameter Module Approximation, JACT]](https://doi.org/10.1007/s41468-025-00222-y) provides the multiparameter simplicial structure, as well as technics for approximating modules, via interval-decomposable modules. It is also very useful for visualization.
  - [x] [[Stable Vectorization of Multiparameter Persistent Homology using Signed Barcodes as Measures, NeurIPS2023]](https://proceedings.neurips.cc/paper_files/paper/2023/hash/d75c474bc01735929a1fab5d0de3b189-Abstract-Conference.html) provides fast representations of multiparameter persistence modules, by using their signed barcodes decompositions encoded into signed measures. Implemented decompositions : Euler surfaces, Hilbert function, rank invariant (i.e. rectangles). It also provides representation technics for Machine Learning, i.e., Sliced Wasserstein kernels, and Vectorizations.
  - [x] [[A Framework for Fast and Stable Representations of Multiparameter Persistent Homology Decompositions, NeurIPS2023]](https://proceedings.neurips.cc/paper_files/paper/2023/hash/702b67152ec4435795f681865b67999c-Abstract-Conference.html) Provides a vectorization framework for interval decomposable modules, for Machine Learning. Implemented as an extension of MMA.
@@ -67,9 +67,9 @@ See the [invariants and distances in the documentation](https://davidlapous.gith
  - [x] [[Efficient Two-Parameter Persistence Computation via Cohomology, SoCG2023]](https://doi.org/10.4230/LIPIcs.SoCG.2023.15) Minimal presentations for 2-parameter persistence using the [2pac](https://gitlab.com/flenzen/2pac) cohomology and homology backends.
  - [x] [[deg_rips]](https://bitbucket.org/mkerber/deg_rips) Efficient implementation of the DegreeRips bifiltration. Alternative to the multipers-native one.
  - [x] [[Multiscale Clusterings BiFiltration, ICLR2026]](https://openreview.net/forum?id=E7D6uybODJ) Native MCbiF constructor with standard and nerve filtrations.
- - [x] [[Muphasa]](https://github.com/olivergafvert/muphasa) Minimal presentations for modules with two or more parameters, using the build-dependent Muphasa backend. Full resolutions are not supported by this backend.
+ - [x] [[Muphasa]](https://github.com/olivergafvert/muphasa) Minimal presentations for modules with two or more parameters, using the Muphasa backend.
  - [x] [[Graphcode: Learning from multiparameter persistent homology using graph neural networks, NeurIPS2024]](https://neurips.cc/virtual/2024/poster/95396) Graphcodes for 2-parameter persistence modules, using the build-dependent [graphcode](https://bitbucket.org/mkerber/graphcode) interface.
- - [x] [[Computing the Skyscraper Invariant, SoCG2026]](https://doi.org/10.4230/LIPIcs.SoCG.2026.47) Skyscraper invariants and filtered landscapes for 2-parameter persistence modules, using the build-dependent [Skyscraper-Invariant](https://github.com/JanJend/Skyscraper-Invariant) interface.
+ - [x] [[Computing the Skyscraper Invariant, SoCG2026]](https://doi.org/10.4230/LIPIcs.SoCG.2026.47) Skyscraper invariants and filtered landscapes for 2-parameter persistence modules, using the [Skyscraper-Invariant](https://github.com/JanJend/Skyscraper-Invariant) interface.
 
 
 If I missed something, or you want to add something, feel free to open an issue.
