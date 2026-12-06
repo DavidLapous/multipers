@@ -39,6 +39,46 @@ The script runs :code:`sphinx-apidoc` and then calls Sphinx directly with
 :code:`sphinx-build -M html . _build`, so it does not require a docs
 :code:`Makefile`.
 
+After a successful HTML build, the script reports findings from the
+read-only notebook output checker. Findings are advisory for the build.
+To run the checker separately, use :code:`python ../tools/check_notebook_outputs.py`
+from :code:`docs/`.
+
+Math aliases
+------------
+
+Notebooks are written in their Jupytext percent :code:`.py` files, paired with
+the :code:`.ipynb` files that Sphinx renders (the :code:`.py` files are local
+authoring sources). The :code:`docs/math_macros.json` registry defines
+``\CoeffField`` for ``\mathbb{k}``, the generic coefficient field,
+``\Hilb`` for ``\mathrm{HF}``, and ``\Rank`` for ``\operatorname{rank}``.
+Use these aliases in notebook Markdown math.
+
+Before building, :code:`build_doc.sh` runs
+
+.. code-block:: sh
+
+  python expand_math_macros.py
+
+which converts one way, from each :code:`.py` whose Markdown math uses an
+alias to its :code:`.ipynb`: it rewrites the Markdown cells from the
+:code:`.py` with the aliases expanded inside Markdown math only, and keeps code
+cells, outputs and metadata byte for byte. Rebuild after editing
+:code:`math_macros.json` to refresh the notebooks.
+Notebooks whose :code:`.py` is absent, as on CI, are skipped.
+To refresh or check given notebooks only, pass their paths:
+
+.. code-block:: sh
+
+  python expand_math_macros.py --check notebooks/invariants/rank_invariant.py
+
+The helper writes nothing if a code cell or the cell layout differs between
+the two files. Convert with Jupytext first, for example
+:code:`jupytext --to ipynb --update notebooks/invariants/rank_invariant.py`,
+which keeps existing outputs, then run the helper again.
+Use the one-way commands above for subsequent updates. :code:`jupytext --sync`
+can copy the expanded math back into the :code:`.py` source.
+
 Feature additions
 *****************
 

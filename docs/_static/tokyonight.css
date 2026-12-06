@@ -1,0 +1,147 @@
+/*
+ * Tokyo Night colours for source code blocks.
+ *
+ * Styles the token classes Pygments already emits; no extra lexer, style or
+ * dependency. Every rule is scoped to source blocks only: notebook outputs
+ * (.cell_output, including tracebacks) keep the default light Pygments style.
+ *
+ * Specificity: the scope is (0,3,1). The baseline span reset is (0,3,2) and
+ * beats any preset ".highlight .x" rule (0,2,0); token groups are (0,4,1) and
+ * beat the baseline.
+ */
+
+/* Block and its pre */
+.rst-content div.highlight:not(.cell_output *),
+.rst-content div.highlight:not(.cell_output *) pre {
+  background-color: #1a1b26;
+  color: #c0caf5;
+}
+
+/* Baseline: no preset token colour leaks through */
+.rst-content div.highlight:not(.cell_output *) span {
+  color: inherit;
+}
+
+/* Emphasised lines */
+.rst-content div.highlight:not(.cell_output *) .hll {
+  background-color: #292e42;
+}
+
+/* Comments */
+.rst-content div.highlight:not(.cell_output *) :is(.c, .ch, .cm, .c1, .cs) {
+  color: #929cc4;
+  font-weight: bold;
+  font-style: italic;
+}
+
+/* Keywords, operator words, preprocessor, string escapes and interpolation */
+.rst-content div.highlight:not(.cell_output *) :is(.k, .kd, .kn, .kp, .kr, .kt, .ow, .cp, .se, .si) {
+  color: #bb9af7;
+  font-weight: normal;
+  font-style: normal;
+}
+
+/* Ordinary identifiers and variables */
+.rst-content div.highlight:not(.cell_output *) :is(.n, .nx, .nv, .vc, .vg, .vi, .vm) {
+  color: #7dcfff;
+  font-weight: normal;
+  font-style: normal;
+}
+
+/* Functions, builtins, decorators, diff headings */
+.rst-content div.highlight:not(.cell_output *) :is(.nf, .fm, .nb, .nd, .gh, .gu) {
+  color: #7aa2f7;
+  font-weight: normal;
+  font-style: normal;
+}
+
+/* Other names and attributes: classes, namespaces, exceptions, self, ... */
+.rst-content div.highlight:not(.cell_output *) :is(.na, .py, .nc, .nn, .ne, .ni, .nl, .nt, .no, .bp) {
+  color: #1abc9c;
+  font-weight: normal;
+  font-style: normal;
+}
+
+/* Strings, preprocessor files, diff insertions */
+.rst-content div.highlight:not(.cell_output *) :is(.s, .sa, .sb, .sc, .dl, .sd, .s2, .sh, .s1, .sx, .sr, .ss, .cpf, .gi) {
+  color: #9ece6a;
+  font-weight: normal;
+  font-style: normal;
+}
+
+/* Numbers and literal constants (True, False, None) */
+.rst-content div.highlight:not(.cell_output *) :is(.m, .mb, .mf, .mh, .mi, .il, .mo, .kc, .l, .ld) {
+  color: #ff9e64;
+  font-weight: normal;
+  font-style: normal;
+}
+
+/* Operators and console prompts */
+.rst-content div.highlight:not(.cell_output *) :is(.o, .gp) {
+  color: #e0af68;
+  font-weight: normal;
+  font-style: normal;
+}
+
+/* Errors, tracebacks, diff deletions */
+.rst-content div.highlight:not(.cell_output *) :is(.err, .gr, .gt, .gd) {
+  color: #f7768e;
+  border-color: #f7768e;
+  font-weight: normal;
+  font-style: normal;
+}
+
+/* Line numbers keep sufficient contrast on both code backgrounds. */
+.rst-content div.highlight:not(.cell_output *) span.linenos {
+  color: #929cc4;
+  background-color: transparent;
+  border-right-color: #3b4261;
+  opacity: 1;
+}
+
+.rst-content div.highlight:not(.cell_output *) span.linenos.special {
+  color: #c0caf5;
+  background-color: #292e42;
+}
+
+/* Search hits keep the theme background; dark text stays readable on it */
+.rst-content div.highlight:not(.cell_output *) span.highlighted {
+  color: #1a1b26;
+}
+
+/*
+ * Python blocks: name and punctuation roles from docs/python_highlighting.py,
+ * coloured as Neovim's Tree-sitter Tokyo Night. The language wrapper adds
+ * (0,1,0), so these (0,5,1) rules beat the generic token groups above.
+ * Called functions are .nf and keep the blue above.
+ */
+
+/* Plain names: the editor foreground */
+.rst-content :is(.highlight-python, .highlight-py, .highlight-ipython3, .highlight-ipython, .highlight-python3, .highlight-py3, .highlight-default) div.highlight:not(.cell_output *) .n {
+  color: #c0caf5;
+}
+
+/* Keyword-argument names and parameters */
+.rst-content :is(.highlight-python, .highlight-py, .highlight-ipython3, .highlight-ipython, .highlight-python3, .highlight-py3, .highlight-default) div.highlight:not(.cell_output *) .nv {
+  color: #e0af68;
+}
+
+/* Upper-case constants */
+.rst-content :is(.highlight-python, .highlight-py, .highlight-ipython3, .highlight-ipython, .highlight-python3, .highlight-py3, .highlight-default) div.highlight:not(.cell_output *) .no {
+  color: #ff9e64;
+}
+
+/* Called constructors (and class definitions) */
+.rst-content :is(.highlight-python, .highlight-py, .highlight-ipython3, .highlight-ipython, .highlight-python3, .highlight-py3, .highlight-default) div.highlight:not(.cell_output *) .nc {
+  color: #bb9af7;
+}
+
+/* Brackets */
+.rst-content :is(.highlight-python, .highlight-py, .highlight-ipython3, .highlight-ipython, .highlight-python3, .highlight-py3, .highlight-default) div.highlight:not(.cell_output *) .p {
+  color: #a9b1d6;
+}
+
+/* Operators and delimiters; after .p, which delimiter spans also carry */
+.rst-content :is(.highlight-python, .highlight-py, .highlight-ipython3, .highlight-ipython, .highlight-python3, .highlight-py3, .highlight-default) div.highlight:not(.cell_output *) :is(.o, .p-Delimiter) {
+  color: #89ddff;
+}
