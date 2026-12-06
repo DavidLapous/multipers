@@ -39,23 +39,35 @@ def Slicer(
 
     This can be used to compute interval-decomposable module approximations
     or signed measures, using, e.g.
-     - `multipers.module_approximation(this, *args)`
-     - `multipers.signed_measure(this, *args)`
 
-    Input
+    - ``multipers.module_approximation(this, *args)``
+    - ``multipers.signed_measure(this, *args)``
+
+    Parameters
+    ----------
+    st
+        SimplexTreeMulti, slicer, or path to an SCC file.
+    backend
+        slicer backend, e.g, "matrix", "clement", "graph"
+    vineyard
+        vineyard capable (may slow down computations if true)
+    return_type_only
+        return a configured constructor for the native Slicer.
+        Its numeric array inputs are prepared on CPU through the array API before
+        native conversion. Accelerator inputs are copied without moving or
+        mutating the originals. Boundary maps still require integer sequences.
+        Stored filtration grids retain their backend, device, and autodiff.
+        Grid coarsening raises ``ValueError`` if there are fewer axes than parameters.
+
+    Returns
+    -------
+    Slicer_type
+        The corresponding slicer.
+
+    Notes
     -----
-     - st : SimplexTreeMulti, slicer, or path to an SCC file
-     - backend: slicer backend, e.g, "matrix", "clement", "graph"
-     - vineyard: vineyard capable (may slow down computations if true)
-     - return_type_only: return a configured constructor for the native Slicer.
-       Its numeric array inputs are prepared on CPU through the array API before
-       native conversion. Accelerator inputs are copied without moving or
-       mutating the originals. Boundary maps still require integer sequences.
-       Stored filtration grids retain their backend, device, and autodiff.
-       Grid coarsening raises ``ValueError`` if there are fewer axes than parameters.
+    .. rubric:: Configured construction and scalar persistence
 
-    Configured construction and scalar persistence
-    ---------------------------------------------
     The configured constructor accepts dense boundary lists, dimensions, and
     grades: ``(generator_maps, generator_dimensions, filtration_values)``.
     A k-critical configuration takes one grade matrix per generator.
@@ -80,10 +92,6 @@ def Slicer(
     default ``format="cell_ids"``. Basis-preserving grade changes are allowed,
     but generator reordering or other unsupported basis transforms raise
     ``ValueError``. Graph configurations do not support representative cycles.
-
-    Output
-    ------
-    The corresponding slicer.
     """
     if reduce:
         from warnings import warn

@@ -64,16 +64,24 @@ def integrate_measure(
 ):
     """
     Integrate a point measure on a grid.
-    Measure is a sum of diracs, based on points `pts` and weights `weights`.
+    Measure is a sum of diracs, based on points ``pts`` and weights ``weights``.
     For instance, if the signed measure comes from the hilbert signed measure,
     this integration will return the hilbert function on this grid.
-     - pts : array of points (num_pts, D)
-     - weights : array of weights (num_pts,)
-     - filtration_grid (optional) : list of 1d arrays
-     - resolution : int or list of int
-    - return_grid : return the grid of the measure
-     - **get_fitration_kwargs : arguments to compute the grid,
-        if the grid is not given.
+
+    Parameters
+    ----------
+    pts
+        Array of points with shape ``(num_pts, D)``.
+    weights
+        Array of weights with shape ``(num_pts,)``.
+    filtration_grid
+        Optional list of one-dimensional arrays.
+    resolution
+        Integer or list of integers.
+    return_grid
+        return the grid of the measure
+    ``**get_fitration_kwargs``
+        Arguments used to compute the grid if it is not given.
     """
     api = api_from_tensors(pts, weights)
     if (

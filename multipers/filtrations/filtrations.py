@@ -793,52 +793,50 @@ def DegreeRips(
     - first coordinate = usual Rips scale / edge length threshold,
     - second coordinate = graph-degree threshold.
 
-    We use convention
+    We use convention::
 
-    ```
-    D(T)_k = maximum subcomplex of T whose vertices have
-             degree at least k - 1 in the 1-skeleton of T.
-    ```
+        D(T)_k = maximum subcomplex of T whose vertices have
+                 degree at least k - 1 in the 1-skeleton of T.
 
-    Applied to Rips filtration `R(X)`, degree-Rips bifiltration is `DR^u(X) = D(R(X))`.
-    In this API, `ks` uses 0-based degree indexing: `ks=0` keeps all vertices,
-    `ks=1` requires one incident edge, etc. So Python value `j` corresponds to
-    mathematical threshold `k = j + 1` above.
+    Applied to Rips filtration ``R(X)``, degree-Rips bifiltration is ``DR^u(X) = D(R(X))``.
+    In this API, ``ks`` uses 0-based degree indexing: ``ks=0`` keeps all vertices,
+    ``ks=1`` requires one incident edge, etc. So Python value ``j`` corresponds to
+    mathematical threshold ``k = j + 1`` above.
 
-    Returned object is k-critical bifiltered `SimplexTreeMulti` whose degree axis
+    Returned object is k-critical bifiltered ``SimplexTreeMulti`` whose degree axis
     is stored in opposite order internally, then exposed through a sorted
-    `filtration_grid` from lower to upper degree threshold. When `normalize=True`,
+    ``filtration_grid`` from lower to upper degree threshold. When ``normalize=True``,
     degree labels are divided by number of vertices.
 
     Parameters
     ----------
     simplex_tree:
-        Optional 1-parameter Gudhi `SimplexTree` used as Rips input. Only
-        supported by backend=`"multipers"`.
+        Optional 1-parameter Gudhi ``SimplexTree`` used as Rips input. Only
+        supported by ``backend="multipers"``.
     points:
-        Point cloud. Used to build pairwise distances when `distance_matrix` and
-        `simplex_tree` are not provided.
+        Point cloud. Used to build pairwise distances when ``distance_matrix`` and
+        ``simplex_tree`` are not provided.
     distance_matrix:
         Square pairwise distance matrix.
     ks:
         Sorted nonnegative degree thresholds. If omitted, thresholds are inferred
-        from input Rips graph for backend=`"multipers"`, or when `num` requests a
+        from input Rips graph for ``backend="multipers"``, or when ``num`` requests a
         sampled subset.
     threshold_radius:
-        Maximal Rips edge length. Defaults to `min_i max_j D[i,j]`, matching
+        Maximal Rips edge length. Defaults to ``min_i max_j D[i,j]``, matching
         other Rips constructors in this module.
     backend:
-        `"multipers"` uses existing degree-Rips construction from
-        `multipers.function_rips`. `"deg_rips"` uses native deg_rips backend and
-        currently accepts only `points` or `distance_matrix` inputs.
+        ``"multipers"`` uses existing degree-Rips construction from
+        ``multipers.function_rips``. ``"deg_rips"`` uses native deg_rips backend and
+        currently accepts only ``points`` or ``distance_matrix`` inputs.
     collapse:
-        If set, force backend=`"deg_rips"` and run that many whole-edge and
+        If set, force ``backend="deg_rips"`` and run that many whole-edge and
         edge-copy filtration-domination reduction passes before clique expansion.
         This follows filtration-domination pruning from Alonso, Kerber, and
         Pritam, "Filtration-Domination in Bifiltered Graphs" (ALENEX 2023,
         doi:10.1137/1.9781611977561.ch3).
     num:
-        When `ks` is omitted, sample `num` thresholds between `0` and maximal
+        When ``ks`` is omitted, sample ``num`` thresholds between ``0`` and maximal
         graph degree instead of using full range.
     squeeze_strategy, squeeze_resolution, squeeze:
         Control optional grid squeezing of returned bifiltration.
@@ -850,10 +848,10 @@ def DegreeRips(
     Notes
     -----
     Degree-Rips is often much smaller than subdivision-based density-sensitive
-    bifiltrations. A fixed `m`-skeleton has size `O(|X|^{m + 2})`, and after
-    coarsening to a constant-size grid this becomes `O(|X|^{m + 1})`.
+    bifiltrations. A fixed ``m``-skeleton has size ``O(|X|^{m + 2})``, and after
+    coarsening to a constant-size grid this becomes ``O(|X|^{m + 1})``.
 
-    The `"deg_rips"` backend wraps upstream project:
+    The ``"deg_rips"`` backend wraps upstream project:
     https://bitbucket.org/mkerber/deg_rips
     """
 

@@ -614,12 +614,17 @@ def _get_push_pts_to_lines_kernel(api, with_directions):
 def sm_in_grid(pts, weights, grid, mass_default=None):
     """Given a measure whose points are coordinates,
     pushes this measure in this grid.
-    Input
-    -----
-     - pts: of the form array[int, ndim=2]
-     - weights: array[int, ndim=1]
-     - grid of the form Iterable[array[float, ndim=1]]
-     - num_parameters: number of parameters
+
+    Parameters
+    ----------
+    pts
+        Integer array of grid coordinates, with one row per point.
+    weights
+        One-dimensional integer array of weights.
+    grid
+        Iterable of one-dimensional arrays of grid values.
+    mass_default
+        Optional extra filtration values appended to the grid axes.
     """
     if pts.ndim != 2:
         raise ValueError(f"invalid dirac locations. got {pts.ndim=} != 2")
@@ -658,11 +663,16 @@ def sm_in_grid(pts, weights, grid, mass_default=None):
 def sms_in_grid(sms, grid, mass_default=None):
     """Given a measure whose points are coordinates,
     pushes this measure in this grid.
-    Input
-    -----
-     - sms: of the form (signed_measure_like for num_measures)
-       where signed_measure_like = tuple(array[int, ndim=2], array[int])
-     - grid of the form Iterable[array[float, ndim=1]]
+
+    Parameters
+    ----------
+    sms
+        of the form (signed_measure_like for num_measures)
+        where signed_measure_like = tuple(array[int, ndim=2], array[int])
+    grid
+        Iterable of one-dimensional arrays of grid values.
+    mass_default
+        Optional default filtration value passed to :func:`sm_in_grid`.
     """
     sms = tuple(
         sm_in_grid(pts, weights, grid=grid, mass_default=mass_default)
