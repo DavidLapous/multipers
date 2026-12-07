@@ -757,7 +757,8 @@ def Cubical(image: ArrayLike, **slicer_kwargs):
         timing.substep("resolved_builder")
 
         flattened = np.ascontiguousarray(bitmap.reshape(-1, bitmap.shape[-1]))
-        shape = np.ascontiguousarray(bitmap.shape[:-1], dtype=np.uint32)
+        # GUDHI indexes bitmap vertices with the first spatial axis varying fastest.
+        shape = np.ascontiguousarray(bitmap.shape[:-1][::-1], dtype=np.uint32)
         timing.substep("prepared_bitmap")
         slicer = _Slicer(flattened, shape)
         timing.substep("built_bitmap")
