@@ -272,7 +272,7 @@ jobs:
           done
           mv wheelhouse/*.whl . # retrieves repaired wheels
         fi
-        if [[ ${{ matrix.os }} == "macos-".*"-intel" ]]; then
+        if [[ "${{ matrix.os }}" == macos-*-intel ]]; then
           micromamba install delocate -c conda-forge
           for wheel_file in multipers*macosx*x86*.whl; do
             delocate-listdeps $wheel_file
