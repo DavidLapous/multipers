@@ -32,8 +32,9 @@ inline void get_degree_rips_st_python(const char *buffer_start,
     nanobind::gil_scoped_release release;
     Gudhi::multi_persistence::Simplex_tree_std st_std;
     st_std.deserialize(buffer_start, buffer_size);
-    if (st_std.dimension() != 1)
-      throw std::invalid_argument("only works for 1-dimensional simplex trees.");
+    const auto dimension = st_std.dimension();
+    if (dimension < 0 || dimension > 1)
+      throw std::invalid_argument("Degree filtration requires a simplex tree of dimension 0 or 1.");
     st_multi = Gudhi::multi_persistence::build_degree_filtration<typename simplex_tree_type::Base>(st_std,
                                                                                                    Numpy_span(degrees));
   }

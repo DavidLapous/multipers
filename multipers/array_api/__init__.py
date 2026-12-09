@@ -151,6 +151,11 @@ def api_from_tensors(*args, jit_promote: bool = False):
     raise ValueError(f"Incompatible types got {[type(x) for x in args]=}.")
 
 
+def as_float(x, api):
+    """Keep floating tensors as-is, otherwise cast to the backend's default float."""
+    return x if api.is_float(x) else api.astype(x, api.dtype_default())
+
+
 def promote_floating(x, api):
     """Widen sub-float32 arrays with the selected backend; preserve other dtypes."""
     if not api.is_float(x):

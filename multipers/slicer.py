@@ -123,19 +123,23 @@ def _get_filtrations(
     return [values[start:stop] for start, stop in zip(indptr[:-1], indptr[1:])]
 
 
-def _grid_values(codes, grid, indexed=False):
+def _grid_values(codes, grid, indexed=False, *, inf_overflow=True):
     """Grid values of squeezed codes, axis by axis. Codes past their axis (its length, the dtype maximum or +inf)
     are +inf and negative codes (the dtype minimum or -inf) are -inf; indexed storage reserves -1 and -2 for them."""
     codes = np.asarray(codes).reshape(len(codes), len(grid))  # an empty slicer has no parameters
-    above = codes >= np.asarray([len(g) for g in grid])
+    sizes = np.asarray([len(g) for g in grid])
+    above = codes >= sizes
     below = codes < 0
     if indexed:
         above |= codes == -2
         below = codes == -1
-    out = evaluate_in_grid(np.where(above | below, 0, codes).astype(np.int32), grid)
+    indices = np.where(above, 0 if inf_overflow else sizes - 1, codes)
+    indices[below] = 0
+    out = evaluate_in_grid(indices.astype(np.int32), grid)
     api = api_from_tensor(out)
     inf = _inf_value(out)
-    out = api.set_at(out, np.nonzero(above), inf)
+    if inf_overflow:
+        out = api.set_at(out, np.nonzero(above), inf)
     # -inf, or the minimum of an integer grid dtype (its maximum stands for +inf).
     lower = -inf if api.is_float(out) else api.backend.iinfo(out.dtype).min
     return api.set_at(out, np.nonzero(below), lower)
@@ -218,6 +222,12 @@ def _bp_dir_to_2d(basepoints, directions, api):
             raise ValueError(
                 f"Expected a direction shape of the form (num_parameters,). Got {directions.shape=}"
             )
+        if directions.shape[1] != basepoints.shape[1]:
+            raise ValueError("Directions and basepoints must have the same width.")
+        if len(directions) == 1 and len(basepoints) != 1:
+            directions = api.repeat_interleave(directions, len(basepoints), 0)
+        elif len(directions) != len(basepoints):
+            raise ValueError("Provide one direction or one per basepoint.")
 
     return basepoints, directions
 
@@ -288,6 +298,18 @@ def _barcode_coordinates_to_values(
     return tuple(out)
 
 
+def _persistence_on_ranked_slices(self, coords, values, api, ignore_infinite):
+    slices = coords
+    if ignore_infinite:
+        # Keep the original ranks for decoding. The worker needs its own infinity sentinel.
+        slices = np.where(
+            api.asnumpy(values) == np.inf, self._inf_value, api.asnumpy(coords)
+        )
+    return self.compute_persistence(
+        slices, ignore_infinite_filtration_values=ignore_infinite
+    )
+
+
 def _coordinate_persistence_on_lines(
     self,
     filtration_points,
@@ -319,9 +341,8 @@ def _coordinate_persistence_on_lines(
 
     fil = api.cat(fil_blocks, axis=1)
     coords = api.cat(coord_blocks, axis=1)
-    coord_barcodes = self.compute_persistence(
-        coords,
-        ignore_infinite_filtration_values=ignore_infinite_filtration_values,
+    coord_barcodes = _persistence_on_ranked_slices(
+        self, coords, fil, api, ignore_infinite_filtration_values
     )
     out = tuple(
         _barcode_coordinates_to_values(
@@ -353,9 +374,8 @@ def _coordinate_persistence_on_kcritical_lines(
         order.shape[1], dtype=order.dtype
     )
     coords = api.to_device(api.astensor(coords, dtype=api.int64), api.device(fil))
-    coord_barcodes = self.compute_persistence(
-        coords,
-        ignore_infinite_filtration_values=ignore_infinite_filtration_values,
+    coord_barcodes = _persistence_on_ranked_slices(
+        self, coords, fil, api, ignore_infinite_filtration_values
     )
     out = tuple(
         _barcode_coordinates_to_values(
@@ -452,8 +472,7 @@ def _persistence_on_lines(
 
     if api is None:
         api = api_from_tensors(basepoints)
-    basepoints = api.asnumpy(basepoints)
-    directions = None if directions is None else api.asnumpy(directions)
+    basepoints, directions = _bp_dir_to_2d(basepoints, directions, api)
     if api.has_grad(basepoints) or (
         directions is not None and api.has_grad(directions)
     ):
@@ -468,10 +487,8 @@ def _persistence_on_lines(
             "Unsqueeze tensor, or provide a filtration grid. Cannot slice lines with integers."
         )
 
-    if basepoints.ndim == 1:
-        basepoints = basepoints[None]
-    if directions is not None and directions.ndim == 1:
-        directions = directions[None]
+    basepoints = api.asnumpy(basepoints)
+    directions = None if directions is None else api.asnumpy(directions)
 
     out = []
     for i, bp in enumerate(basepoints):
@@ -489,7 +506,7 @@ def _persistence_on_lines(
             )
         else:
             self.push_to_line(bp, direction)
-            self.update_persistence_computation()
+            self.update_persistence_computation(ignore_infinite_filtration_values)
             out.append(
                 _current_bc(
                     self,
@@ -600,7 +617,10 @@ def _bc_to_full(bcs, basepoint, direction=None):
 
     basepoint = basepoint[None, None, :]
     direction = 1 if direction is None else np.asarray(direction)[None, None, :]
-    return tuple(bc[:, :, None] * direction + basepoint for bc in bcs)
+    return tuple(
+        np.where(direction == 0, 0, bc[:, :, None]) * direction + basepoint
+        for bc in bcs
+    )
 
 
 def _is_minimal_presentation(slicer):
@@ -635,14 +655,17 @@ def _grid_squeeze(
     if self.is_squeezed:
         _mp_logs.warn_copy("Squeezing an already squeezed slicer.")
         temp = self.unsqueeze()
-        subgrid = compute_grid(
-            self.filtration_grid,
-            strategy=strategy,
-            resolution=resolution,
-            threshold_min=threshold_min,
-            threshold_max=threshold_max,
+        if filtration_grid is None:
+            filtration_grid = compute_grid(
+                self.filtration_grid,
+                strategy=strategy,
+                resolution=resolution,
+                threshold_min=threshold_min,
+                threshold_max=threshold_max,
+            )
+        return temp.grid_squeeze(
+            filtration_grid, coordinates=coordinates, inplace=inplace
         )
-        return temp.grid_squeeze(subgrid, coordinates=coordinates, inplace=inplace)
 
     pres_degree = self.pres_degree
     minpres_degree = self.minpres_degree
@@ -671,7 +694,7 @@ def _grid_squeeze(
             []
             if api is None
             else [
-                api.asnumpy(g, dtype=self.dtype, contiguous=True) for g in filtration_grid
+                api.asnumpy(g, contiguous=True) for g in filtration_grid
             ]
         )
         if inplace or not coordinates:
@@ -765,24 +788,18 @@ def _to_scc(
 
 def _unsqueeze(self, grid=None, inf_overflow=True):
     grid = self.filtration_grid if grid is None else grid
-    grid = sanitize_grid(grid, numpyfy=True, add_inf=inf_overflow)
-
-    grid_size = np.array([len(g) for g in grid], dtype=np.int32)
-
+    grid = sanitize_grid(grid, numpyfy=True)
+    indexed = self._grade_encoding == "indexed"
     if self.is_kcritical:
-        indptr, grades_flat = self.get_filtrations(packed=True)
-        grades_flat = np.asarray(grades_flat, dtype=np.int32).clip(None, grid_size - 1)
-        evaluated_flat = evaluate_in_grid(grades_flat, grid)
-        new_filtrations = np.split(evaluated_flat, indptr[1:-1])
+        indptr, codes = self.get_filtrations(packed=True)
+        values = _grid_values(codes, grid, indexed, inf_overflow=inf_overflow)
+        new_filtrations = np.split(values, indptr[1:-1])
     else:
-        filtrations = np.asarray(self.get_filtrations(), dtype=np.int32).clip(
-            None, grid_size - 1
+        new_filtrations = _grid_values(
+            self.get_filtrations(), grid, indexed, inf_overflow=inf_overflow
         )
-        new_filtrations = evaluate_in_grid(filtrations, grid)
 
-    # is len(grid) == 0 even possible here? I had the impression that evaluate_in_grid just assumes len(grid) > 0
-    # and will throw an out-of-bound exception if not (i.e. this part is never reached in that case)
-    real_dtype = np.asarray(grid[0]).dtype.type if len(grid) else self.dtype
+    real_dtype = grid[0].dtype.type
     if not np.dtype(real_dtype) in {np.dtype(dtype) for dtype in available_dtype}:
         # float64 and int32 are always enabled. The checked native constructor converts the evaluated grades into
         # them, and rejects values it cannot represent exactly.
@@ -800,6 +817,7 @@ def _unsqueeze(self, grid=None, inf_overflow=True):
         self.get_dimensions(),
         new_filtrations,
     )
+    new_slicer._generator_basis = self._generator_basis
     new_slicer._mark_pres(self.pres_degree)
     new_slicer._mark_minpres(self.minpres_degree, is_minres=self.is_minres)
     return new_slicer
