@@ -21,8 +21,8 @@ def _canonical_degree_rips_simplextree(st_multi):
 
 def get_degree_rips(st, degrees: Iterable[int]):
     assert isinstance(st, SimplexTree), "Input has to be a Gudhi simplextree for now."
-    assert st.dimension() == 1, (
-        "Simplextree has to be of dimension 1. You can use the `prune_above_dimension` method."
+    assert st.dimension() in (0, 1), (
+        "Simplextree has to have dimension 0 or 1. Use `prune_above_dimension`."
     )
     degree_rips_cls = _st_nb._SimplexTreeMulti_Flat_Kf64
     degree_rips_st = degree_rips_cls(num_parameters=2)

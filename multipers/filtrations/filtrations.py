@@ -11,6 +11,7 @@ from numpy.typing import ArrayLike
 from multipers.array_api import (
     api_from_tensor,
     api_from_tensors,
+    as_float,
     check_keops,
     promote_floating,
 )
@@ -191,7 +192,12 @@ def RipsLowerstar(
             )
         timing.substep("built_rips")
         if function is None:
-            return SimplexTreeMulti(st, num_parameters=1)
+            st = SimplexTreeMulti(st, num_parameters=1)
+            if not sparse and api.has_grad(D):
+                st = st.grid_squeeze(compute_grid([D.ravel()]))
+                st._clean_filtration_grid()
+                timing.substep("squeezed_grad_grid")
+            return st
 
         function = api.astensor(function)
         if function.ndim == 1:
@@ -208,8 +214,6 @@ def RipsLowerstar(
             st.fill_lowerstar(api.asnumpy(function[:, i]), parameter=1 + i)
         timing.substep("applied_lowerstar")
         if api.has_grad(D) or api.has_grad(function):
-            from multipers.grids import compute_grid
-
             filtration_values = [D.ravel(), *[f for f in function.T]]
             grid = compute_grid(filtration_values)
             st = st.grid_squeeze(grid)
@@ -935,7 +939,7 @@ def DegreeRips(
             if should_infer_ks:
                 max_degree = np.bincount(
                     _temp_st.get_simplices_of_dimension(1).ravel()
-                ).max()
+                ).max(initial=0)
                 ks = (
                     np.arange(0, max_degree + 1)
                     if num is None
@@ -1033,13 +1037,15 @@ def DegreeRips(
                 rips_filtration.dtype,
             )
             st_multi = st_multi.grid_squeeze((radius_grid, squeeze_degree_grid))
+            if normalize:
+                radius_grid = as_float(radius_grid, api)
             # Degree threshold axis has opposite order. Keep the exposed grid
             # sorted from lower to upper, as all filtration grids assume.
             filtration_grid = (
                 radius_grid,
                 api.astype(
                     api.copy(api.from_numpy(degree_labels)),
-                    rips_filtration.dtype,
+                    radius_grid.dtype if normalize else rips_filtration.dtype,
                 ),
             )
             st_multi.filtration_grid = filtration_grid
