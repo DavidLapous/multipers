@@ -1561,7 +1561,13 @@ def matching_distance(
         raise ValueError("Matching distance expects minpres inputs to match `degree`.")
 
     native_batch = None
-    if not scalar_input and len(lefts) > 0 and strategy == "monte_carlo":
+    if (
+        not scalar_input
+        and lefts
+        and strategy == "monte_carlo"
+        and mc_basepoints is not None
+        and mc_directions is not None
+    ):
         native_batch = _prepare_native_monte_carlo_matching_distance_batch(lefts, rights)
     if native_batch is not None:
         native_lefts, native_rights = native_batch
