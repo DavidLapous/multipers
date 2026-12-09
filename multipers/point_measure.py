@@ -367,7 +367,7 @@ def estimate_rank_from_rank_sm(sm: tuple, a, b) -> np.int64:
     )
     idx = (
         (x[:, :num_parameters] <= a[None]).all(1)
-        * (x[:, num_parameters:] >= b[None]).all(1)
+        * (x[:, num_parameters:] > b[None]).all(1)
     ).ravel()
     return w[idx].sum()
 
