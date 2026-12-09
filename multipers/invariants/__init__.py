@@ -422,6 +422,7 @@ def rank_invariant(
         degrees=degrees,
         grid=grid,
         invariant="rank",
+        coordinate_measure=True,
         n_jobs=n_jobs,
         ignore_infinite_filtration_values=ignore_infinite_filtration_values,
         mobius=mobius,
@@ -441,11 +442,10 @@ def rank_invariant(
         birth_shape[axis] = len(values)
         death_shape[num_parameters + axis] = len(values)
         valid_pairs &= values.reshape(birth_shape) <= values.reshape(death_shape)
-    switched_death_grid = tuple(
-        -np.concatenate((np.asarray(axis, dtype=np.float64)[1:], [np.inf]))[::-1]
-        for axis in grid
-    )
-    rank_grid = tuple(grid) + switched_death_grid
+    # Death ranks are exclusive, with a rank of len(axis) beyond the grid.
+    birth_grid = tuple(np.arange(n) for n in grid_shape)
+    switched_death_grid = tuple(np.arange(-n, 0) for n in grid_shape)
+    rank_grid = birth_grid + switched_death_grid
 
     out = []
     for points, weights in sms:
