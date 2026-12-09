@@ -5,7 +5,7 @@ from typing import Any, Literal, Union
 
 import numpy as np
 import multipers.array_api.numpy as _npapi
-from multipers.array_api import api_from_tensor
+from multipers.array_api import api_from_tensor, as_float
 
 global available_kernels
 available_kernels = Union[
@@ -318,7 +318,7 @@ class KDE:
             if self.api is None
             else self.api
         )
-        self.X = self._api.astensor(X)
+        self.X = as_float(self._api.astensor(X), self._api)
         self._sample_weights = sample_weights
         self._kernel = _kernel(self.kernel)
         self._implementation = self._resolve_implementation()
@@ -518,7 +518,7 @@ class KDE:
         """
         assert self._api is not None and self._kernel is not None, "Fit first."
         api = self._api
-        X = self.X if X is None else api.astensor(X)
+        X = self.X if X is None else as_float(api.astensor(X), api)
         Y = api.astensor(Y)
         if X.shape[0] == 0:
             return api.zeros((Y.shape[0]), dtype=X.dtype)
