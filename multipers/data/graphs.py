@@ -378,62 +378,53 @@ class Graph2SimplexTrees(BaseEstimator, TransformerMixin):
 
     def __init__(
         self,
-        filtrations=[],
+        filtrations=None,
         delayed=False,
         num_collapses=100,
         progress: bool = False,
     ):
         super().__init__()
-        self.filtrations = filtrations  # filtration to search in graph
+        self.filtrations = filtrations
         self.delayed = delayed  # reverses the filtration #TODO
         self.num_collapses = num_collapses
         self.progress = progress
-        self.num_parameters: int = len(filtrations)
+        self.num_parameters: int = len(filtrations) if filtrations is not None else 0
 
     def fit(self, X, y=None):
-        if len(X) == 0:
-            return self
-        self.num_parameters = len(self.filtrations)
-        if "intrinsic" in self.filtrations:
-            intrinsic_size = len(X[0].nodes[0]["intrinsic"])
-            self.num_parameters += intrinsic_size - 1
+        filtrations = () if self.filtrations is None else self.filtrations
+        attrs = next((attrs for graph in X for _, attrs in graph.nodes(data=True)), None)
+        self.num_parameters = (
+            len(filtrations)
+            if attrs is None
+            else sum(np.size(attrs[name]) for name in filtrations)
+        )
         return self
 
     def transform(self, X: list[nx.Graph]):
-        def todo(graph, filtrations=self.filtrations) -> list[mp.SimplexTreeMulti]:
+        filtrations = () if self.filtrations is None else self.filtrations
+
+        def todo(graph) -> list[mp.SimplexTreeMulti]:
             st = mp.SimplexTreeMulti(num_parameters=self.num_parameters)
-            nodes = np.asarray(graph.nodes, dtype=int).reshape(1, -1)
-            nodes_filtrations = np.asarray(
-                [
+            node_ids = {node: i for i, node in enumerate(graph)}
+            nodes = np.arange(len(node_ids), dtype=np.int32).reshape(1, -1)
+
+            def grades(rows):
+                return np.asarray(
                     [
-                        filtration
-                        for filtration_ in filtrations
-                        for filtration in np.asarray(
-                            graph.nodes[node][filtration_]
-                        ).reshape(-1)
-                        # this reshape is for attributes that are vectors
-                    ]
-                    for node in graph.nodes
-                ],
-                dtype=np.float32,
-            )
-            st.insert_batch(nodes, nodes_filtrations)
-            edges = np.asarray(graph.edges, dtype=int).T
-            edges_filtrations = np.asarray(
-                [
-                    [
-                        filtration
-                        for filtration_ in filtrations
-                        for filtration in np.asarray(graph[u][v][filtration_]).reshape(
-                            -1
-                        )
-                        # this reshape is for attributes that are vectors
-                    ]
-                    for u, v in graph.edges
-                ],
-                dtype=np.float32,
-            )
-            st.insert_batch(edges, edges_filtrations)
+                        [value for name in filtrations for value in np.ravel(attrs[name])]
+                        for attrs in rows
+                    ],
+                    dtype=np.float32,
+                )
+
+            if len(node_ids):
+                st.insert_batch(nodes, grades(attrs for _, attrs in graph.nodes(data=True)))
+            if graph.number_of_edges():
+                edges = np.asarray(
+                    [(node_ids[u], node_ids[v]) for u, v in graph.edges],
+                    dtype=np.int32,
+                ).T
+                st.insert_batch(edges, grades(attrs for _, _, attrs in graph.edges(data=True)))
             if st.num_parameters == 2:
                 # TODO : wait for a filtration domination update
                 st.collapse_edges(num=self.num_collapses)
