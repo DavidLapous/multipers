@@ -351,7 +351,7 @@ def _coordinate_persistence_on_lines(
         for barcode, line_values, line_coordinates in zip(coord_barcodes, fil, coords)
     )
     if full:
-        out = _bc_to_full(out, basepoints, directions)
+        out = _bc_to_full(out, basepoints, directions, api=api)
     return out
 
 
@@ -384,7 +384,7 @@ def _coordinate_persistence_on_kcritical_lines(
         for barcode, line_values, line_coordinates in zip(coord_barcodes, fil, coords)
     )
     if full:
-        out = _bc_to_full(out, basepoints, directions)
+        out = _bc_to_full(out, basepoints, directions, api=api)
     return out
 
 
@@ -606,21 +606,26 @@ def _looks_like_serialized_state(state) -> bool:
 #     self._generator_basis = generator_basis
 
 
-def _bc_to_full(bcs, basepoint, direction=None):
-    basepoint = np.asarray(basepoint)
+def _bc_to_full(bcs, basepoint, direction=None, *, api=npapi):
+    basepoint = api.astensor(basepoint)
     if basepoint.ndim > 1:
         directions = [None] * len(basepoint) if direction is None else direction
         return tuple(
-            _bc_to_full(current, bp, dir_)
+            _bc_to_full(current, bp, dir_, api=api)
             for current, bp, dir_ in zip(bcs, basepoint, directions)
         )
 
-    basepoint = basepoint[None, None, :]
-    direction = 1 if direction is None else np.asarray(direction)[None, None, :]
-    return tuple(
-        np.where(direction == 0, 0, bc[:, :, None]) * direction + basepoint
-        for bc in bcs
-    )
+    direction = api.astensor(1 if direction is None else direction, device=api.device(basepoint))
+    moves = direction != 0
+    out = []
+    for bc in bcs:
+        times = bc[..., None]
+        infinite = (times == api.inf) | (times == -api.inf)
+        offsets = api.where(moves & ~infinite, times, 0) * direction
+        endpoints = offsets + basepoint
+        # Restore infinite endpoints after arithmetic so they contribute no gradients.
+        out.append(api.where(moves & infinite, api.where(direction < 0, -times, times), endpoints))
+    return tuple(out)
 
 
 def _is_minimal_presentation(slicer):
