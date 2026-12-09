@@ -87,7 +87,10 @@ def _compute_codensity(
             kde = KernelDensity(bandwidth=bandwidth, kernel=kernel)
         return -kde.fit(points).score_samples(points)
     if dtm_mass is not None:
-        return DTM(masses=[dtm_mass]).fit(points).score_samples(points)[0]
+        dtm = DTM(masses=[dtm_mass]).fit(points)
+        if dtm.api.has_grad(points):
+            return dtm.score_samples_diff(points)[0]
+        return dtm.score_samples(points)[0]
 
     if knn < 1:
         raise ValueError("kNN parameter should be a positive integer.")

@@ -610,41 +610,27 @@ class DTM:
         return self.api.astensor(DTMs, device=self.api.device(Y))
 
     def score_samples_diff(self, Y):
-        """Returns the kernel density estimates of each point in `Y`.
-
-        Parameters
-        ----------
-        Y : tensor (m, d)
-                `m` points with `d` dimensions for which the probability density will
-                be calculated
-        X : tensor (n, d), optional
-                `n` points with `d` dimensions to which KDE will be fit. Provided to
-                allow batch calculations in `log_prob`. By default, `X` is None and
-                all points used to initialize KernelDensityEstimator are included.
-
-
-        Returns
-        -------
-        log_probs : tensor (m)
-                log probability densities for each of the queried points in `Y`
-        """
-        import torch
-        from multipers.array_api import torch
-
+        """Evaluate Euclidean DTM with gradients through fixed nearest neighbors."""
         if len(self.masses) == 0:
-            return torch.empty(0, len(Y))
+            api = api_from_tensor(Y)
+            return api.empty((0, len(Y)), device=api.device(Y))
 
         assert Y.ndim == 2
-        assert self.api is torch, "Use the non-diff version with numpy."
         assert (
-            self._ks is not None and self._kdtree is not None and self._X is not None
-        ), f"Fit first. Got {self._ks=}, {self._kdtree=}, {self._X=}."
-        NN = self._kdtree.query(Y.detach(), self._ks.max(), return_distance=False)
-        DTMs = tuple(
-            (((self._X[NN] - Y[:, None, :]) ** 2)[:, :k].sum(dim=(1, 2)) / k) ** 0.5
-            for k in self._ks
-        )  # TODO : kdtree already computes distance, find implementation of kdtree that is pytorch differentiable
-        return DTMs
+            self.api is not None and self._ks is not None and self._kdtree is not None and self._X is not None
+        ), "Fit first."
+        api = self.api
+        neighbors = self._kdtree.query(api.asnumpy(Y), self._ks.max(), return_distance=False)
+        indices = api.astensor(neighbors, device=api.device(Y))
+        offsets = self._X[indices] - Y[:, None, :]
+        squared_distances = api.sum(offsets**2, axis=2)
+        out = []
+        for k in self._ks:
+            mean_squared = api.mean(squared_distances[:, :k], axis=1)
+            zero = mean_squared == 0
+            # Avoid sqrt's singular derivative at a zero-distance support.
+            out.append(api.where(zero, 0, api.sqrt(api.where(zero, 1, mean_squared))))
+        return tuple(out)
 
 
 ## code taken from pykeops doc (https://www.kernel-operations.io/keops/_auto_benchmarks/benchmark_KNN.html)
