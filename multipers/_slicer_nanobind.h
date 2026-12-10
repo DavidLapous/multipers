@@ -1,8 +1,12 @@
 #ifndef MP_PY_SLICER_NANOBIND_H_INCLUDED
 #define MP_PY_SLICER_NANOBIND_H_INCLUDED
 
+#include <algorithm>
 #include <bit>
+#include <cmath>
+#include <limits>
 #include <memory>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -174,6 +178,59 @@ inline Numeric_grid_input numeric_grid_from_python(nb::handle grid) {
     result.buffers.push_back(std::move(buffer));
   }
   return result;
+}
+
+inline Complex restrict_complex_to_grid(Complex complex,
+                                        std::span<const Numeric_axis_view> target,
+                                        std::span<const Numeric_axis_view> retained) {
+  if (complex.storage_kind() == Lifetime_storage::DegreeRips) complex = complex.materialize_corners();
+  auto grades = complex.grade_view();
+  if (target.size() != grades.num_parameters || retained.size() != target.size())
+    throw nb::value_error("Grid dimension does not match the Slicer.");
+
+  std::vector<std::int32_t> coordinates(grades.value_count);
+  for (std::size_t p = 0; p < target.size(); ++p) {
+    dispatch_grade_scalar(target[p].scalar, [&]<typename Axis>() {
+      const auto axis = std::span(static_cast<const Axis*>(target[p].values), target[p].size);
+      if (axis.size() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()) ||
+          !std::is_sorted(axis.begin(), axis.end()))
+        throw nb::value_error("Restriction requires ordered axes with int32 coordinates.");
+      if constexpr (std::is_floating_point_v<Axis>)
+        if (std::any_of(axis.begin(), axis.end(), [](Axis value) { return std::isnan(value); }))
+          throw nb::value_error("Restriction axes cannot contain NaN.");
+
+      auto ceiling = [&](auto grade) {
+        if (axis.empty()) return std::int32_t{0};
+        const auto it = std::lower_bound(axis.begin(), axis.end(), grade, [](Axis value, auto bound) {
+          return detail::packed_storage::numeric_less(value, bound);
+        });
+        return static_cast<std::int32_t>(it - axis.begin());
+      };
+      // Map each old grid value once rather than searching per corner.
+      const auto& old = retained[p];
+      std::vector<std::int32_t> index_map(old.size);
+      dispatch_grade_scalar(old.scalar, [&]<typename Grade>() {
+        const auto* values = static_cast<const Grade*>(old.values);
+        for (std::size_t i = 0; i < old.size; ++i) index_map[i] = ceiling(values[i]);
+      });
+      const auto positive_infinity = ceiling(std::numeric_limits<double>::infinity());
+      dispatch_grade_scalar(grades, [&]<typename Code>() {
+        const auto* codes = static_cast<const Code*>(grades.values);
+        for (std::size_t i = p; i < coordinates.size(); i += target.size()) {
+          const auto code = codes[i];
+          if (code >= 0 && detail::packed_storage::numeric_less(code, static_cast<std::int64_t>(old.size)))
+            coordinates[i] = index_map[static_cast<std::size_t>(code)];
+          else if (code >= 0 || (grades.encoding == Grade_encoding::Indexed && code == -2))
+            coordinates[i] = positive_infinity;
+        }
+      });
+    });
+  }
+  grades.scalar = Grade_scalar::Int32;
+  grades.encoding = Grade_encoding::Physical;
+  grades.values = coordinates.data();
+  grades.axis_lengths = {};
+  return complex.with_grades(grades);
 }
 
 inline Complex convert_complex(const Complex& source, const Runtime_config& config) {
@@ -705,6 +762,20 @@ inline void bind_slicer(nb::module_& module) {
             return publish(std::move(result), &self);
           },
           "grid"_a)
+      .def(
+          "_restrict_to_grid",
+          [](const Slicer& self, nb::handle grid, nb::handle retained_grid) {
+            const auto target = numeric_grid_from_python(grid);
+            const auto retained = numeric_grid_from_python(retained_grid);
+            Slicer result(self);
+            {
+              nb::gil_scoped_release release;
+              result.replace_complex(restrict_complex_to_grid(self.get_filtered_complex(), target.axes, retained.axes));
+            }
+            return publish(std::move(result), &self);
+          },
+          "grid"_a,
+          "retained_grid"_a)
       .def(
           "_grid_squeeze_exact_raw",
           [](Slicer& self, bool inplace) {
