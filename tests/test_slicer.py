@@ -661,6 +661,99 @@ def test_slicer_grid_squeeze_roundtrip_on_gudhi_and_multipers_simplextree():
         )
 
 
+# Vertices 0, 1, 2 and edges 3 = 01, 4 = 12, 5 = 02. Swapping the arrivals of edges 4 and 5 exchanges the edge that
+# kills vertex 2 with the one closing the cycle; the final tie keeps a vineyard's previous order.
+_TRIANGLE_BOUNDARIES = [[], [], [], [0, 1], [1, 2], [0, 2]]
+_TRIANGLE_DIMENSIONS = np.array([0, 0, 0, 1, 1, 1], dtype=np.int32)
+_TRIANGLE_SLICES = np.array([[0, 1, 2, 3, 4, 5], [0, 1, 2, 3, 5, 4], [0, 1, 2, 3, 4, 4]])
+_TRIANGLE_VINE_ORDERS = ([0, 1, 2, 3, 4, 5], [0, 1, 2, 3, 5, 4], [0, 1, 2, 3, 5, 4])
+# Endpoint IDs per degree, in the slots of the first slice (an essential death is -1).
+_TRIANGLE_VINE_SLOTS = (
+    ([[0, -1], [1, 3], [2, 4]], [[5, -1]]),
+    ([[0, -1], [1, 3], [2, 5]], [[4, -1]]),
+    ([[0, -1], [1, 3], [2, 5]], [[4, -1]]),
+)
+_DTYPES = sorted(mps.available_dtype, key=lambda dtype: np.dtype(dtype).name)
+
+
+def _triangle(backend, vineyard, dtype=np.float64):
+    grades = np.array([[0, 0], [1, 0], [0, 2], [1, 1], [2, 2], [1, 3]], dtype=dtype)
+    return mp.Slicer(return_type_only=True, backend=backend, vineyard=vineyard, dtype=dtype)(
+        _TRIANGLE_BOUNDARIES, _TRIANGLE_DIMENSIONS, grades
+    )
+
+
+def _graph_oracle(order):
+    """Elder-rule H0 pairs and essential H1 births of the triangle, as sorted endpoint IDs, for a total cell order."""
+    position = {cell: rank for rank, cell in enumerate(order)}
+    parent = {}
+
+    def root(vertex):
+        while parent[vertex] != vertex:
+            vertex = parent[vertex]
+        return vertex
+
+    h0, h1 = [], []
+    for cell in order:
+        boundary = _TRIANGLE_BOUNDARIES[cell]
+        if not boundary:
+            parent[cell] = cell
+            continue
+        first, second = root(boundary[0]), root(boundary[1])
+        if first == second:
+            h1.append([cell, -1])
+            continue
+        young, old = sorted((first, second), key=position.__getitem__, reverse=True)
+        h0.append([young, cell])
+        parent[young] = old
+    h0 += [[vertex, -1] for vertex in parent if parent[vertex] == vertex]
+    return sorted(h0), sorted(h1)
+
+
+def _sorted_rows(rows):
+    rows = np.asarray(rows).reshape(-1, 2)
+    return rows[np.lexsort(rows.T[::-1])]
+
+
+@pytest.mark.parametrize("dtype", _DTYPES)
+def test_graph_vineyard_slots_follow_matrix(dtype):
+    slicers = {backend: _triangle(backend, True, dtype) for backend in ("graph", "matrix")}
+    first_slots = {}
+    for step, (values, order) in enumerate(zip(_TRIANGLE_SLICES, _TRIANGLE_VINE_ORDERS)):
+        current = {}
+        for backend, slicer in slicers.items():
+            if step == 0:
+                slicer.initialize_persistence_computation(one_filtration=values)
+            else:
+                slicer.update_persistence_computation(one_filtration=values)
+            bars = [np.asarray(degree_bars) for degree_bars in slicer.get_barcode_idx()]
+            if step == 0:
+                first_slots[backend] = [np.lexsort(degree_bars.T[::-1]) for degree_bars in bars]
+            # A bar keeps its slot through vineyard swaps on the initialized basis.
+            current[backend] = [degree_bars[slots] for degree_bars, slots in zip(bars, first_slots[backend])]
+        for degree, expected in enumerate(_TRIANGLE_VINE_SLOTS[step]):
+            np.testing.assert_array_equal(current["graph"][degree], expected)
+            np.testing.assert_array_equal(current["matrix"][degree], expected)
+            np.testing.assert_array_equal(_sorted_rows(expected), _graph_oracle(order)[degree])
+
+
+@pytest.mark.parametrize("vineyard", [False, True])
+@pytest.mark.parametrize("dtype", _DTYPES)
+def test_graph_scalar_batches_match_matrix(dtype, vineyard):
+    out = {
+        backend: _triangle(backend, vineyard, dtype).compute_persistence(_TRIANGLE_SLICES.astype(dtype))
+        for backend in ("graph", "matrix")
+    }
+    inf = _triangle("graph", vineyard, dtype)._inf_value
+    # Edge 5 arrives at 4 in the second slice and the edges tie at 4 in the third.
+    expected_h1 = ([[5, inf]], [[5, inf]], [[4, inf]])
+    assert len(out["graph"]) == len(out["matrix"]) == len(_TRIANGLE_SLICES)
+    for graph, matrix, h1 in zip(out["graph"], out["matrix"], expected_h1):
+        for degree, expected in enumerate(([[0, inf], [1, 3], [2, 4]], h1)):
+            np.testing.assert_array_equal(_sorted_rows(graph[degree]), expected)
+            np.testing.assert_array_equal(_sorted_rows(matrix[degree]), expected)
+
+
 def _packed_kcritical_factory_arrays(width=2):
     # Two parallel edges form a genuine F2 cycle, with an empty-lifetime filling.
     grades = np.array(

@@ -103,6 +103,83 @@ def test_squeezed_measure_uses_replacement_tensor_for_gradients(values):
     assert old_axis.grad is None
 
 
+@pytest.mark.parametrize("dtype", [np.int64, np.float32])
+def test_squeezed_graph_regrids_without_switching_backends(dtype):
+    edge = 2 if dtype is np.int64 else 2.25
+    ctor = mp.Slicer(return_type_only=True, backend="graph", dtype=np.float64)
+    graph = ctor(
+        [[], [], [0, 1]],
+        [0, 0, 1],
+        np.array([[0, 0], [0, 0], [edge, edge]], dtype=np.float64),
+    )
+    old_axis = np.array([0, edge], dtype=dtype)
+    squeezed = graph.grid_squeeze((old_axis, old_axis))
+    decoded = squeezed.unsqueeze()
+    assert decoded.pers_backend == "Graph"
+    # Decoding keeps an enabled axis dtype; disabled float32 and int64 axes are stored as float64 and checked int32.
+    fallback = np.float64 if dtype is np.float32 else np.int32
+    assert decoded.dtype == (dtype if dtype in mp.slicer.available_dtype else fallback)
+    np.testing.assert_array_equal(decoded.get_filtrations()[-1], [edge, edge])
+    target_axis = np.array([0, edge - 1, edge], dtype=dtype)
+
+    ranks = rank_invariant(squeezed, degree=0, grid=(target_axis, target_axis), n_jobs=1)
+    assert ranks[0, 0, 1, 1] == 2
+    assert ranks[0, 0, 2, 2] == 1
+
+
+def test_squeezed_graph_decodes_exact_int64_axes():
+    ctor = mp.Slicer(return_type_only=True, backend="graph", dtype=np.int32)
+    graph = ctor([[], [], [0, 1]], [0, 0, 1], np.array([[0, 0], [0, 0], [1, 1]], dtype=np.int32))
+    squeezed = graph.grid_squeeze()
+    large = 2**53 + 1
+    axis = np.array([0, large], dtype=np.int64)
+    if np.int64 in mp.slicer.available_dtype:
+        decoded = squeezed.unsqueeze((axis, axis))
+        assert (decoded.pers_backend, decoded.dtype) == ("Graph", np.int64)
+        assert decoded.get_filtrations()[-1].tolist() == [large, large]
+    else:
+        # Checked int32 storage cannot hold the decoded grade.
+        with pytest.raises(ValueError):
+            squeezed.unsqueeze((axis, axis))
+
+
+# Vertices 0, 1, 2 and edges 01, 12, 02: the last edge to arrive closes the cycle.
+_TRIANGLE = ([[], [], [], [0, 1], [1, 2], [0, 2]], [0, 0, 0, 1, 1, 1])
+_TRIANGLE_GRADES = [[0, 0], [1, 0], [0, 2], [1, 1], [2, 2], [1, 3]]
+# Hilbert functions in degrees 0 and 1 on the exact axes ([0, 1, 2], [0, 1, 2, 3]), indexed [x, y].
+_TRIANGLE_HILBERT = (
+    [[1, 1, 2, 2], [2, 1, 2, 1], [2, 1, 1, 1]],
+    [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1]],
+)
+
+
+@pytest.mark.parametrize("mobius", ["sparse", "dense"])
+@pytest.mark.parametrize("vineyard", [False, True])
+@pytest.mark.parametrize("dtype", sorted(mp.slicer.available_dtype, key=lambda dtype: np.dtype(dtype).name))
+def test_graph_rank_and_hilbert_match_matrix(dtype, vineyard, mobius):
+    retained = (np.array([0, 1, 2], dtype=dtype), np.array([0, 1, 2, 3], dtype=dtype))
+    replacement = (np.array([0, 2], dtype=dtype), np.array([1, 2, 3, 4], dtype=dtype))
+    tensors = {}
+    for backend in ("graph", "matrix"):
+        ctor = mp.Slicer(return_type_only=True, backend=backend, vineyard=vineyard, dtype=dtype)
+        raw = ctor(*_TRIANGLE, np.array(_TRIANGLE_GRADES, dtype=dtype))
+        squeezed = raw.grid_squeeze(retained)
+        assert (squeezed.pers_backend.lower(), squeezed.is_vine) == (backend, vineyard)
+        tensors[backend] = []
+        # Exact and retained grids, then a replacement grid restricted from the squeezed source or squeezed from raw.
+        cases = ((raw, {}), (squeezed, {}), (squeezed, {"grid": replacement}), (raw, {"grid": replacement}))
+        for source, grid_kwargs in cases:
+            for invariant in (rank_invariant, hilbert_function):
+                tensors[backend].append(invariant(source, degrees=(0, 1), mobius=mobius, n_jobs=1, **grid_kwargs))
+    for graph, matrix in zip(tensors["graph"], tensors["matrix"]):
+        assert len(graph) == len(matrix) == 2
+        for graph_degree, matrix_degree in zip(graph, matrix):
+            np.testing.assert_array_equal(graph_degree, matrix_degree)
+    for hilbert in (tensors["graph"][1], tensors["graph"][3]):
+        for degree, expected in enumerate(_TRIANGLE_HILBERT):
+            np.testing.assert_array_equal(hilbert[degree], expected)
+
+
 def test_grid_axis_comparison_distinguishes_empty_shapes():
     assert not _same_grid_axis(np.empty(0), np.empty((0, 2)))
     assert _same_grid_axis(np.array([0], dtype=np.int32), np.array([0], dtype=np.int64))

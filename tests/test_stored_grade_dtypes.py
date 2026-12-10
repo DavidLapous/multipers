@@ -11,6 +11,7 @@ import pytest
 
 import multipers as mp
 import multipers.multiparameter_module_approximation as mma
+import multipers.ops as mpops
 import multipers.simplex_tree_multi as mpst
 from multipers import _slicer_nanobind as _nb
 from multipers.slicer import _from_packed
@@ -20,9 +21,11 @@ ENABLED = tuple(_nb.available_dtype)
 DISABLED = tuple(name for name in CANONICAL if name not in ENABLED)
 
 
-def _slicer(dtype=np.float64, values=None):
+def _slicer(dtype=np.float64, values=None, **kwargs):
     values = np.array([[0, 1], [1, 0], [2, 3]]) if values is None else values
-    return mp.Slicer(return_type_only=True, dtype=dtype)([[], [], [0, 1]], np.array([0, 0, 1], np.int32), values)
+    return mp.Slicer(return_type_only=True, dtype=dtype, **kwargs)(
+        [[], [], [0, 1]], np.array([0, 0, 1], np.int32), values
+    )
 
 
 def test_enabled_rows_are_required_and_canonical():
@@ -101,26 +104,84 @@ def test_squeezed_and_unsqueezed_slicers_use_enabled_storage(name):
     assert np.dtype(exact.dtype) == np.dtype(name)
 
 
-def _unsqueezed(grid):
-    return _slicer(np.float64).grid_squeeze().unsqueeze(grid)
+def _rows(bars):
+    bars = np.asarray(bars).reshape(-1, 2)
+    return bars[np.lexsort(bars.T[::-1])]
 
 
-def test_unsqueeze_stores_disabled_floats_as_float64():
-    out = _unsqueezed([np.array([0, 1, 2], np.float32), np.array([0, 1, 3], np.float32)])
+@pytest.mark.parametrize("vineyard", [False, True])
+@pytest.mark.parametrize("name", ENABLED)
+def test_graph_stores_every_enabled_dtype(name, vineyard):
+    dtype = np.dtype(name)
+    ctor = mp.Slicer(return_type_only=True, dtype=dtype, backend="graph", vineyard=vineyard)
+    assert np.dtype(ctor.keywords["dtype"]) == dtype
+    s = _slicer(dtype, backend="graph", vineyard=vineyard)
+    assert (s.pers_backend, s.is_vine, np.dtype(s.dtype)) == ("Graph", vineyard, dtype)
+    np.testing.assert_array_equal(s.get_filtrations(), [[0, 1], [1, 0], [2, 3]])
+    assert np.asarray(s.get_filtrations()).dtype == dtype
+    restored = pickle.loads(pickle.dumps(s))
+    assert (restored.pers_backend, restored.is_vine, np.dtype(restored.dtype)) == ("Graph", vineyard, dtype)
+    for other in ENABLED:
+        out = s.astype(dtype=np.dtype(other))
+        assert (out.pers_backend, out.is_vine, np.dtype(out.dtype)) == ("Graph", vineyard, np.dtype(other))
+    squeezed = s.grid_squeeze()
+    assert all(np.asarray(axis).dtype == dtype for axis in squeezed.filtration_grid)
+    decoded = squeezed.unsqueeze()
+    assert (decoded.pers_backend, decoded.is_vine, np.dtype(decoded.dtype)) == ("Graph", vineyard, dtype)
+    np.testing.assert_array_equal(decoded.get_filtrations(), s.get_filtrations())
+    slices = np.array([[0, 1, 2], [1, 0, 1], [2, 2, 2]])
+    matrix = s.astype(pers_backend="Matrix")
+    for graph_bars, matrix_bars in zip(s.compute_persistence(slices), matrix.compute_persistence(slices)):
+        for graph_degree, matrix_degree in zip(graph_bars, matrix_bars):
+            np.testing.assert_array_equal(_rows(graph_degree), _rows(matrix_degree))
+    # The Graph minimal presentation reads every stored dtype.
+    presentation = mpops.minimal_presentation(s, degree=0, backend="graph", full_resolution=False)
+    reference = mpops.minimal_presentation(s.astype(dtype=np.float64), degree=0, backend="graph", full_resolution=False)
+    np.testing.assert_array_equal(
+        np.asarray(presentation.get_filtrations(), np.float64), np.asarray(reference.get_filtrations(), np.float64)
+    )
+    np.testing.assert_array_equal(presentation.get_dimensions(), reference.get_dimensions())
+
+
+def test_graph_stores_exact_int64_grades():
+    if "int64" not in ENABLED:
+        pytest.skip("int64 Slicers unavailable")
+    large = 2**53 + 1
+    values = np.array([[0, 1], [1, 0], [large, 3]], np.int64)
+    for vineyard in (False, True):
+        s = _slicer(np.int64, values, backend="graph", vineyard=vineyard)
+        assert s.get_filtrations()[2, 0] == large
+        squeezed = s.grid_squeeze()
+        assert squeezed.filtration_grid[0][-1] == large
+        decoded = squeezed.unsqueeze()
+        assert (decoded.pers_backend, np.dtype(decoded.dtype)) == ("Graph", np.dtype(np.int64))
+        np.testing.assert_array_equal(decoded.get_filtrations(), values)
+
+
+def _unsqueezed(grid, **kwargs):
+    return _slicer(np.float64, **kwargs).grid_squeeze().unsqueeze(grid)
+
+
+@pytest.mark.parametrize("backend", ["gudhicohomology", "graph"])
+def test_unsqueeze_stores_disabled_floats_as_float64(backend):
+    out = _unsqueezed([np.array([0, 1, 2], np.float32), np.array([0, 1, 3], np.float32)], backend=backend)
     assert np.dtype(out.dtype) == (np.dtype(np.float32) if "float32" in ENABLED else np.dtype(np.float64))
+    assert out.pers_backend.lower() == backend
     np.testing.assert_array_equal(out.get_filtrations(), [[0, 1], [1, 0], [2, 3]])
 
 
-def test_unsqueeze_stores_disabled_integers_as_checked_int32():
-    out = _unsqueezed([np.array([0, 1, 5], np.int64), np.array([0, 1, 3], np.int64)])
+@pytest.mark.parametrize("backend", ["gudhicohomology", "graph"])
+def test_unsqueeze_stores_disabled_integers_as_checked_int32(backend):
+    out = _unsqueezed([np.array([0, 1, 5], np.int64), np.array([0, 1, 3], np.int64)], backend=backend)
     assert np.dtype(out.dtype) == (np.dtype(np.int64) if "int64" in ENABLED else np.dtype(np.int32))
+    assert out.pers_backend.lower() == backend
     np.testing.assert_array_equal(out.get_filtrations(), [[0, 1], [1, 0], [5, 3]])
     large = [np.array([0, 1, 2**53 + 1], np.int64), np.array([0, 1, 3], np.int64)]
     if "int64" in ENABLED:
-        assert _unsqueezed(large).get_filtrations()[2, 0] == 2**53 + 1
+        assert _unsqueezed(large, backend=backend).get_filtrations()[2, 0] == 2**53 + 1
     else:
         with pytest.raises(ValueError):
-            _unsqueezed(large)
+            _unsqueezed(large, backend=backend)
 
 
 def test_packed_slicers_store_float64_with_int64_offsets():

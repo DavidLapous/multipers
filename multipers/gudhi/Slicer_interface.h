@@ -87,9 +87,6 @@ inline Runtime_config parse_config(bool vine,
     result.container = "Multi_critical";
   else
     throw nb::value_error("Unimplemented slicer filtration container.");
-  if (result.backend->name == "Graph" &&
-      (result.scalar == Grade_scalar::Int64 || result.scalar == Grade_scalar::Float32))
-    throw nb::value_error("Unimplemented graph slicer grade configuration.");
   result.kcritical = kcritical;
   return result;
 }
