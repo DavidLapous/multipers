@@ -29,7 +29,7 @@ FILTRATION_CONTAINER_SHORT_NAMES = {
 }
 
 # Persistence backend ID -> its rows, as calls to the row helpers of multipers/gudhi/Persistence_provider_interface.cpp.
-# A row naming {column} is emitted once per enabled column; the others have UNORDERED_SET columns only.
+# A row naming {column} is emitted once per enabled column; the others have no column.
 PERSISTENCE_BACKEND_ROWS = {
     "Matrix": (
         'matrix_row<Column_types::{column}>("{column}", false)',

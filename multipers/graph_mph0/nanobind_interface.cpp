@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -32,7 +33,7 @@ nb::object graph_mph0_slicer_output(Gudhi::multi_persistence::Slicer::Complex co
   using namespace Gudhi::multi_persistence;
   namespace provider = multipers::persistence_provider;
   // Minimal resolutions use the RU matrix; presentations use the Graph vineyard provider. Both are core rows.
-  const auto& row = is_minres ? provider::default_backend() : provider::backend("Graph", "UNORDERED_SET", true);
+  const auto& row = is_minres ? provider::default_backend() : provider::backend("Graph", std::nullopt, true);
   nb::object out = multipers::slicer_bindings::publish(Slicer(std::move(complex), row.factory));
   out.attr("_pres_degree") = nb::int_(degree);
   out.attr("_is_minpres") = nb::bool_(true);

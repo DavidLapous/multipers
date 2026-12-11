@@ -1,5 +1,6 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -114,34 +116,42 @@ NB_MODULE(_slicer_nanobind, m) {
   mpnb::bind_slicer(m);
   m.def(
       "_slicer_config",
-      [](bool vine, bool critical, nb::handle dtype, std::string column, std::string backend, std::string container) {
+      [](bool vine,
+         bool critical,
+         nb::handle dtype,
+         std::optional<std::string> column,
+         std::string backend,
+         std::string container) {
         return runtime::config_dict(
             runtime::parse_config(vine, critical, dtype, std::move(column), std::move(backend), std::move(container)));
       },
       "is_vineyard"_a,
       "is_k_critical"_a,
-      "dtype"_a,
-      "col"_a,
+      "dtype"_a.none(),
+      "col"_a.none(),
       "pers_backend"_a,
       "filtration_container"_a);
   m.def(
       "_slicer_descriptor",
       [](const Slicer& slicer) { return runtime::config_dict(runtime::instance_config(slicer)); },
       "slicer"_a);
-  // The distinct columns and provider names of the core's backend rows, in display order.
-  const auto distinct = [](std::string_view multipers::persistence_provider::Backend::* field) {
+  // The distinct selectable columns and provider names of the core's backend rows, in display order.
+  using Row = multipers::persistence_provider::Backend;
+  const auto distinct = [](auto field) {
     std::vector<std::string_view> values;
-    for (const auto& row : multipers::persistence_provider::backends())
-      if (std::find(values.begin(), values.end(), row.*field) == values.end()) values.push_back(row.*field);
+    for (const auto& row : multipers::persistence_provider::backends()) {
+      const std::optional<std::string_view> value = field(row);
+      if (value && std::find(values.begin(), values.end(), *value) == values.end()) values.push_back(*value);
+    }
     nb::list result;
     for (const auto value : values) result.append(runtime::text(value));
     return nb::tuple(result);
   };
-  m.attr("available_columns") = distinct(&multipers::persistence_provider::Backend::column);
+  m.attr("available_columns") = distinct([](const Row& row) { return row.column; });
   nb::list dtypes;
   for (const auto& row : multipers::stored_grades::dtypes) dtypes.append(runtime::text(row.name));
   m.attr("available_dtype") = nb::tuple(dtypes);
-  m.attr("available_pers_backend") = distinct(&multipers::persistence_provider::Backend::name);
+  m.attr("available_pers_backend") = distinct([](const Row& row) { return std::optional(row.name); });
   m.attr("available_filtration_container") = nb::make_tuple("Contiguous", "Multi_critical");
   // Four buffers publish a one-critical Slicer, five a multicritical one, even when every lifetime is one corner.
   m.def(

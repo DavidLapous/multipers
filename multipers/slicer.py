@@ -32,7 +32,6 @@ from multipers.grids import (
 Slicer_type = _nb.Slicer
 _from_packed = _nb._from_packed
 available_columns = set(_nb.available_columns)
-default_column_type = "UNORDERED_SET"
 available_dtype = {np.dtype(dtype).type for dtype in _nb.available_dtype}
 available_pers_backend = set(_nb.available_pers_backend)
 available_filtration_container = set(_nb.available_filtration_container)
@@ -892,12 +891,14 @@ def _signed_measure_from_scc(minimal_presentation):
 def get_matrix_slicer(
     is_vineyard, is_k_critical, dtype, col, pers_backend, filtration_container
 ):
+    # The native lookup normalizes dtype, applies the Matrix and Clement default column to col=None and ignores col
+    # for Graph and GudhiCohomology.
     try:
         config = _nb._slicer_config(
             is_vineyard,
             is_k_critical,
-            np.dtype(dtype).type,
-            str(col),
+            dtype,
+            col,
             str(pers_backend),
             str(filtration_container),
         )
@@ -999,7 +1000,6 @@ _install_python_api()
 __all__ = [
     "Slicer_type",
     "available_columns",
-    "default_column_type",
     "available_dtype",
     "available_pers_backend",
     "available_filtration_container",

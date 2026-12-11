@@ -45,17 +45,17 @@ constexpr Backend clement_row(std::string_view column) {
   return {"Clement", column, true, 2, make_vineyard_persistence_backend<Column, Matrix_form::Chain>};
 }
 
-// Graph and GudhiCohomology ignore the column choice and are listed with UNORDERED_SET columns only.
+// Graph and GudhiCohomology have no column choice.
 constexpr Backend graph_row(bool vineyard) {
   return {"Graph",
-          "UNORDERED_SET",
+          std::nullopt,
           vineyard,
           1,
           vineyard ? make_graph_vineyard_persistence_backend : make_graph_persistence_backend};
 }
 
 constexpr Backend cohomology_row() {
-  return {"GudhiCohomology", "UNORDERED_SET", false, 1, make_cohomology_persistence_backend};
+  return {"GudhiCohomology", std::nullopt, false, 1, make_cohomology_persistence_backend};
 }
 
 // The enabled rows, selected by PERSISTENCE_BACKENDS and COLUMN_TYPES in options.py and emitted by
@@ -63,6 +63,9 @@ constexpr Backend cohomology_row() {
 constexpr Backend rows[] = {
 #include "persistence_backends.inc"
 };
+
+// The column of an omitted request to a provider with columns; options.py requires it.
+constexpr std::string_view default_column = "UNORDERED_SET";
 
 bool same_name(std::string_view a, std::string_view b) {
   return std::ranges::equal(a, b, [](unsigned char x, unsigned char y) { return std::tolower(x) == std::tolower(y); });
@@ -92,19 +95,22 @@ std::string name_listing() {
 std::span<const Backend> backends() { return rows; }
 
 const Backend& default_backend() {
-  static const Backend& row = backend("Matrix", "UNORDERED_SET", false);
+  static const Backend& row = backend("Matrix", std::nullopt, false);
   return row;
 }
 
-const Backend& backend(std::string_view name, std::string_view column, bool vineyard) {
+const Backend& backend(std::string_view name, std::optional<std::string_view> column, bool vineyard) {
+  const auto requested = column.value_or(default_column);
   const Backend* named = nullptr;
   const Backend* moded = nullptr;
   for (const auto& row : rows) {
     if (!same_name(row.name, name)) continue;
     named = &row;
     if (row.vineyard != vineyard) continue;
+    // A provider without columns has one row per mode, whatever column a caller supplies or inherits.
+    if (!row.column) return row;
     moded = &row;
-    if (same_name(row.column, column)) return row;
+    if (same_name(*row.column, requested)) return row;
   }
   if (!named)
     throw std::invalid_argument("Unknown persistence backend '" + std::string(name) + "'; expected " + name_listing() +
@@ -113,12 +119,12 @@ const Backend& backend(std::string_view name, std::string_view column, bool vine
   if (!moded)
     throw std::invalid_argument(vineyard ? display + " does not support vineyards; pass vineyard=False."
                                          : display + " requires vineyard persistence; pass vineyard=True.");
-  std::string columns;
+  std::string expected;
   for (const auto& row : rows)
     if (row.name == named->name && row.vineyard == vineyard)
-      columns += (columns.empty() ? "" : ", ") + std::string(row.column);
+      expected += (expected.empty() ? "" : ", ") + std::string(*row.column);
   throw std::invalid_argument(display + (vineyard ? " with" : " without") + " vineyard persistence does not support '" +
-                              std::string(column) + "' columns in this build; expected " + columns + ".");
+                              std::string(requested) + "' columns in this build; expected " + expected + ".");
 }
 
 const Backend& backend(Backend_factory factory) {

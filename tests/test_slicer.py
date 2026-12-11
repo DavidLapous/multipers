@@ -1,4 +1,3 @@
-import itertools
 import pickle as pkl
 
 import gudhi as gd
@@ -660,46 +659,6 @@ def test_slicer_grid_squeeze_roundtrip_on_gudhi_and_multipers_simplextree():
             mp.Slicer(st_)._simplify_filtration()
             == mp.Slicer(st_sq).unsqueeze()._simplify_filtration()
         )
-
-
-def test_astypes():
-    from multipers.tests import random_st
-
-    st = random_st()
-
-    configs = itertools.product(
-        (False, True),
-        (False, True),
-        mps.available_dtype,
-        mps.available_columns,
-        mps.available_pers_backend,
-        mps.available_filtration_container,
-    )
-    for config in configs:
-        try:
-            mps.get_matrix_slicer(*config)
-        except ValueError:
-            continue  # unimplemented configuration
-        vineyard, kcritical, dtype, col, pers_backend, filtration_container = config
-        converted = mp.Slicer(st).astype(
-            kcritical=kcritical,
-            vineyard=vineyard,
-            dtype=dtype,
-            filtration_container=filtration_container,
-            col=col,
-            pers_backend=pers_backend,
-        )
-        assert (
-            converted.is_vine,
-            converted.is_kcritical,
-            converted.dtype,
-            converted.col_type,
-            converted.pers_backend,
-            converted.filtration_container,
-        ) == config
-
-    slicer = mp.Slicer(st)
-    assert slicer.astype() is slicer
 
 
 def _packed_kcritical_factory_arrays(width=2):

@@ -51,10 +51,16 @@ inline const multipers::persistence_provider::Backend& backend_row(const Slicer&
 // The NumPy name of a stored grade dtype.
 inline nb::str scalar_name(Grade_scalar scalar) { return text(multipers::stored_grades::name(scalar)); }
 
+// A row's column as Python data: None for a provider without columns.
+inline nb::object column_name(const multipers::persistence_provider::Backend& row) {
+  if (!row.column) return nb::none();
+  return text(*row.column);
+}
+
 inline Runtime_config parse_config(bool vine,
                                    bool kcritical,
                                    nb::handle dtype,
-                                   std::string column,
+                                   std::optional<std::string> column,
                                    std::string backend,
                                    std::string container) {
   Runtime_config result;
@@ -72,7 +78,8 @@ inline Runtime_config parse_config(bool vine,
   using multipers::nanobind_utils::lowercase_copy;
   namespace provider = multipers::persistence_provider;
   container = lowercase_copy(container);
-  // Provider name, vineyard mode and column select one enabled row, or fail naming the request; nothing falls back.
+  // Provider name, vineyard mode and, for Matrix and Clement, column select one enabled row, or fail naming the
+  // request; nothing falls back. Graph and GudhiCohomology ignore the column.
   result.backend = &provider::backend(backend, column, vine);
   if (container == "contiguous" || container == "flat" || container == "flat_container")
     result.container = "Contiguous";
@@ -92,7 +99,7 @@ inline nb::dict config_dict(const Runtime_config& config) {
   result["dtype"] = scalar_name(config.scalar);
   result["is_vineyard"] = config.backend->vineyard;
   result["is_k_critical"] = config.kcritical;
-  result["col"] = text(config.backend->column);
+  result["col"] = column_name(*config.backend);
   result["pers_backend"] = text(config.backend->name);
   result["filtration_container"] = config.container;
   return result;

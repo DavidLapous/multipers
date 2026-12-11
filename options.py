@@ -40,7 +40,7 @@ PERSISTENCE_BACKENDS = [
 
 # Matrix and Clement column IDs (Gudhi::persistence_matrix::Column_types), in display order
 COLUMN_TYPES = [
-    "UNORDERED_SET",  # required: default column, Graph and GudhiCohomology
+    "UNORDERED_SET",  # required: default Matrix and Clement column
     "VECTOR",
     "INTRUSIVE_SET",
 ]

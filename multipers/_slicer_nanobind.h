@@ -435,7 +435,7 @@ inline Runtime_config config_from_kwargs(const nb::dict& kwargs, const Runtime_c
   return parse_config(nb::cast<bool>(get("is_vineyard", nb::bool_(row.vineyard))),
                       nb::cast<bool>(get("is_k_critical", nb::bool_(defaults.kcritical))),
                       get("dtype", scalar_name(defaults.scalar)),
-                      nb::cast<std::string>(get("col", text(row.column))),
+                      nb::cast<std::optional<std::string>>(get("col", column_name(row))),
                       nb::cast<std::string>(get("pers_backend", text(row.name))),
                       nb::cast<std::string>(get("filtration_container", nb::str(defaults.container.c_str()))));
 }
@@ -590,7 +590,7 @@ inline void bind_slicer(nb::module_& module) {
                      return multipers::nanobind_utils::numpy_dtype_type(
                          multipers::stored_grades::name(self.grade_view().scalar));
                    })
-      .def_prop_ro("col_type", [](const Slicer& self) { return text(backend_row(self).column); })
+      .def_prop_ro("col_type", [](const Slicer& self) { return column_name(backend_row(self)); })
       .def_prop_ro("pers_backend", [](const Slicer& self) { return text(backend_row(self).name); })
       .def_prop_ro("is_vine", [](const Slicer& self) { return self.is_vineyard(); })
       .def_prop_ro("is_kcritical", [](const Slicer& self) { return self.get_filtered_complex().is_kcritical(); })

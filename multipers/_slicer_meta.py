@@ -49,6 +49,10 @@ def Slicer(
         SimplexTreeMulti, slicer, or path to an SCC file.
     backend
         slicer backend, e.g, "matrix", "clement", "graph"
+    column_type
+        Matrix and Clement column type, e.g. "unordered_set" (the default) or "vector".
+        Graph and GudhiCohomology have no column: they ignore it, including one
+        inherited from a slicer input, and report ``col_type=None``.
     vineyard
         vineyard capable (may slow down computations if true)
     return_type_only
@@ -92,6 +96,15 @@ def Slicer(
     default ``format="cell_ids"``. Basis-preserving grade changes are allowed,
     but generator reordering or other unsupported basis transforms raise
     ``ValueError``. Graph configurations do not support representative cycles.
+
+    .. rubric:: Graph persistence
+
+    Graph persistence requires a graph-shaped complex: generators of the lowest
+    dimension ``d`` have empty boundaries, and every other generator has
+    dimension ``d + 1`` and either an empty boundary or two distinct earlier
+    generators of dimension ``d``. Other complexes raise ``ValueError`` when
+    persistence is computed. Empty and cycle-closing relations give essential
+    bars in degree ``d + 1``.
     """
     if reduce:
         from warnings import warn
@@ -102,7 +115,6 @@ def Slicer(
         )
     if max_dim is not None:
         raise DeprecationWarning("deprecated parameter.")
-    backend = backend.lower() if isinstance(backend, str) else backend
     if is_slicer(st, allow_minpres=False) or is_simplextree_multi(st):
         dtype = st.dtype if dtype is None else dtype
         is_kcritical = st.is_kcritical if kcritical is None else kcritical
@@ -129,7 +141,6 @@ def Slicer(
             )
     else:
         vineyard = False if vineyard is None else vineyard
-        column_type = mps.default_column_type if column_type is None else column_type
         backend = _default_pers_backend(vineyard) if backend is None else backend
 
     _Slicer = mps.get_matrix_slicer(
@@ -151,7 +162,7 @@ def Slicer(
         slicer = _Slicer(os.fspath(st), _shift_dimension)
     elif is_simplextree_multi(st):
         slicer = _Slicer(st)
-    elif backend == "graph":
+    elif isinstance(backend, str) and backend.lower() == "graph":
         raise ValueError(
             """
 Graph is simplicial, incompatible with minpres.
