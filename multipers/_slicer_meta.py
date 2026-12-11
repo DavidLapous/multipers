@@ -21,8 +21,6 @@ def _default_pers_backend(vineyard: bool) -> str:
 def Slicer(
     st=None,
     vineyard: Optional[bool] = None,
-    reduce: bool = False,
-    reduce_backend: Optional[str] = None,
     dtype: Optional[_valid_dtype] = None,
     kcritical: Optional[bool] = None,
     column_type: Optional[_column_type] = None,
@@ -106,13 +104,6 @@ def Slicer(
     persistence is computed. Empty and cycle-closing relations give essential
     bars in degree ``d + 1``.
     """
-    if reduce:
-        from warnings import warn
-
-        warn(
-            "Deprecated argument `reduce`. just reduce it afterwards.",
-            DeprecationWarning,
-        )
     if max_dim is not None:
         raise DeprecationWarning("deprecated parameter.")
     if is_slicer(st, allow_minpres=False) or is_simplextree_multi(st):
@@ -173,14 +164,5 @@ You can try using `multipers.slicer.to_simplextree`."""
             "Slicer construction from Python SCC/block iterables has been removed. "
             "Construct from a SimplexTreeMulti, an existing slicer, an SCC file path, "
             "or explicit (generator_maps, generator_dimensions, filtration_values) data."
-        )
-    if reduce:
-        from multipers.ops import minimal_presentation
-
-        slicer = minimal_presentation(
-            slicer,
-            backend=reduce_backend,
-            slicer_backend=backend,
-            vineyard=vineyard,
         )
     return slicer
