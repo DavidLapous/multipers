@@ -1,37 +1,37 @@
 name: compile_env
 channels:
   - conda-forge
-  - pytorch
+  - nodefaults
 dependencies:
-  - python
-  - cython
-  - pybind11
-  - cmake
-  - pytest
+  - python>=3.10
+  - c-compiler
   - cxx-compiler
-  - gudhi
-  - numpy
-  - matplotlib
-  - sympy
-  - tqdm
-  - cycler
-  - typing
-  - shapely
-  - setuptools
-  - scikit-learn
-  - networkx
-  - pandas
-  - pytorch
-  - pot
-  - tbb
+  - cgal-cpp
+  - clang
+  - clangxx
+  - cmake
+  - eigen
+  - gmp
+  - gudhi>=3.13
+  - joblib
+  - libboost
+  - libboost-devel
+  - llvm
   - llvm-openmp
   - matplotlib
-  - joblib
-  - boost
-  - cgal-cpp
-  - boost-cpp
+  - mpfr
+  - nanobind
+  - ninja
+  - numpy >=2
+  - pandas
+  - pip
+  - pot
+  - pytest
+  - python-build
+  - scikit-build-core
+  - scikit-learn
   - scipy
   - tbb
   - tbb-devel
-  - plotly
-  - mdanalysis
+  - tqdm
+  - wheel
