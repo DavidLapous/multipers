@@ -50,23 +50,34 @@ def signed_measure(
     **infer_grid_kwargs,
 ) -> list[tuple[np.ndarray, np.ndarray]]:
     r"""
-    Computes the signed measures given by the decomposition of the hilbert
-    function or the euler characteristic, or the rank invariant.
+    Compute the Hilbert, Euler characteristic or rank signed measures of a filtered complex.
+
+    The complex is evaluated on a grid, and the result has one
+    ``(points, weights)`` pair per requested degree: a signed sum of Dirac
+    masses whose points are grades and whose weights are integers.
 
     Parameters
     ----------
     filtered_complex
-        given by a simplextree or a slicer.
+        A ``SimplexTreeMulti`` or a Slicer.
     degree, degrees
-        ``degree: int | None`` / ``degrees: list[int]``, the degrees to compute.
-        None represents the euler characteristic.
+        Homological degrees to compute; ``degree`` is appended to ``degrees``.
+        ``None`` (also the default when ``degrees`` is empty) selects the Euler
+        characteristic, which is computed alone. If ``filtered_complex`` is a
+        minimal-presentation Slicer and ``invariant`` is given, the degree
+        defaults to its ``minpres_degree``, and another degree raises
+        ``ValueError``.
     mass_default
         Either None, or 'auto' or 'inf', or array-like of floats.
         Where to put the default mass to get a zero-mass measure.
         This corresponds to zero-out the filtered complex outside of
         :math:`\{ x\in \mathbb R^n \mid x\le m\}`, where :math:`m` is ``mass_default``.
     invariant
-        The invariant to use, either "hilbert", "rank", or "euler".
+        ``"hilbert"`` (or ``"hilbert_function"``), ``"rank"`` (or
+        ``"rank_invariant"``, ``"rectangle"``), ``"hook"`` (the rank measure
+        converted to a hook decomposition), or ``"euler"`` (or
+        ``"euler_characteristic"``). If ``None``, Hilbert is used for integer
+        degrees and Euler for ``None``.
     plot : bool
         plots the computed measures if true.
     n_jobs : int
@@ -76,22 +87,37 @@ def signed_measure(
     expand_collapse
         when computing Hilbert from a simplextree, expand the
         copied complex up to max(degrees) + 1 before conversion to a slicer.
-    backend : str
-        reduces first the filtered complex using some external backend ``backend``,
-        see ``backend`` in :func:`multipers.ops.minimal_presentation`.
+    backend
+        Deprecated: any value other than ``None`` raises ``ValueError``.
+        Reduce the complex first, e.g. with
+        :func:`multipers.ops.minimal_presentation`.
     grid
-        If given, the computations will be done on the restriction of the filtered complex to this grid.
-        It can also be used for auto-differentiation, i.e., if the grid is a list of pytorch tensors,
-        then the output measure will be pytorch-differentiable.
+        Grid on which the measure is computed, one 1D axis per parameter. If
+        ``filtered_complex`` is not squeezed, it is first coarsened onto this
+        grid with its ``grid_squeeze`` method; a Slicer moves each grade to its
+        nearest grid value. For an already squeezed Slicer and the rank or Hilbert
+        invariant, a grid that differs from the stored one is a replacement:
+        the represented grades (stored indices decoded on the stored grid) are
+        restricted to it, as if the module were evaluated at the new grid
+        points. If the grid is a list of differentiable tensors (e.g. PyTorch),
+        the output measure is differentiable with respect to it.
     grid_strategy
         If not squeezed yet, and no grid is given,
         the strategy to coarsen the grid; see ``strategy`` in :func:`multipers.grids.compute_grid`.
     coordinate_measure : bool
-        if True, compute the signed measure as a coordinates given in grid.
+        If false (the default), points are decoded grades, i.e. grid values.
+        If true, points are the integer grid indices of those grades.
     num_collapses : int
-        if ``filtered_complex`` is a simplextree, does some collapses if possible.
+        Deprecated: any positive value raises ``ValueError``. Collapse a
+        ``SimplexTreeMulti`` before calling this function.
     clean
         if True, reduces the measure. It is not necessary in general.
+        Defaults to true for the Euler characteristic, false otherwise.
+    vineyard
+        Currently unused.
+    grid_conversion
+        Deprecated: any value other than ``None`` raises
+        ``DeprecationWarning``. Use ``grid`` instead.
     ignore_infinite_filtration_values
         Backend optimization.
     mobius
@@ -100,18 +126,22 @@ def signed_measure(
         the grid shape predicts fewer slice computations. "sparse" applies
         Möbius inversion online and avoids materializing the dense tensor when
         supported. "dense" uses the previous dense path.
+    ``**infer_grid_kwargs``
+        Forwarded to :func:`multipers.grids.compute_grid` when the grid of an
+        unsqueezed complex is inferred.
 
     Returns
     -------
-    list[tuple[np.ndarray, np.ndarray]]
-        ``[signed_measure_of_degree for degree in degrees]``
-        with ``signed_measure_of_degree`` of the form ``(dirac location, dirac weights)``.
+    Sequence of ``(points, weights)`` pairs
+        One pair per requested degree, in order; the container may be a list
+        or a tuple. ``points`` has one row per Dirac mass and
+        ``num_parameters`` columns, or ``2 * num_parameters`` columns (birth
+        grade, then death grade) for the rank and rectangle measures.
 
     Notes
     -----
     There are several backends for each of these computations.
     The backend for computations used can be displayed with ``verbose=True``, use it!
-    Also note that if ``backend`` is given, then the input will be converted to a slicer.
 
     - Euler: is always computed by summing the weights of the simplices
     - Hilbert: is computed by computing persistence on slices, and a Möbius inversion,
@@ -140,6 +170,21 @@ def signed_measure(
     Optimization of Multiparameter Persistent Homology", Proceedings of the
     41st International Conference on Machine Learning, PMLR 235:43986-44011,
     2024.
+
+    Examples
+    --------
+    The degree-0 Hilbert measure of two vertices born at ``(0, 0)`` and joined
+    by an edge at ``(2, 2)``:
+
+    .. code-block:: python
+
+        import multipers as mp
+
+        ctor = mp.Slicer(return_type_only=True)
+        s = ctor([[], [], [0, 1]], [0, 0, 1], [[0.0, 0.0], [0.0, 0.0], [2.0, 2.0]])
+        ((points, weights),) = mp.signed_measure(s, degree=0)
+        assert points.tolist() == [[0.0, 0.0], [2.0, 2.0]]
+        assert weights.tolist() == [2, -1]
     """
     if backend is not None:
         raise ValueError(

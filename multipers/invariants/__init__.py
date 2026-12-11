@@ -50,7 +50,7 @@ def fibered_barcode(
     min_persistence : float, default=0.0
         Keep only bars with strict persistence larger than this value.  The
         default removes zero-length bars; pass a negative value to keep them.
-    **kwargs : object
+    ``**kwargs`` : object
         Forwarded to ``persistence_on_line``.
 
     Returns
@@ -104,7 +104,7 @@ def fibered_barcodes(
     min_persistence : float, default=0.0
         Keep only bars with strict persistence larger than this value.  The
         default removes zero-length bars; pass a negative value to keep them.
-    **kwargs : object
+    ``**kwargs`` : object
         Forwarded to ``persistence_on_lines``.
 
     Returns
@@ -178,18 +178,30 @@ def hilbert_function(
     plot_kwargs: Optional[dict] = None,
     **kwargs,
 ):
-    """Evaluate Hilbert functions on a grid.
+    r"""Return Hilbert functions :math:`x \mapsto \dim M(x)` as dense tensors on a grid.
 
-    For a persistence module ``M`` this is the pointwise dimension function
-    ``h_M(x) = dim M(x)``.  The computation uses the Hilbert signed measure
-    ``mu`` characterized by ``h_M(x) = mu({y | y <= x})`` and integrates it over
-    the requested grid, so the output is a dense tensor with one axis per
-    parameter.
+    Here :math:`M` is the homology module of ``filtered_complex`` in the
+    requested degree. Each tensor has one axis per parameter: the entry at
+    index ``(i_1, ..., i_n)`` is :math:`\dim M(x)` for the grade
+    ``x = (grid[0][i_1], ..., grid[n - 1][i_n])``.
+
 
     Use ``degree`` for a single dense tensor.  Use ``degrees`` for a tuple of
     tensors in the same degree order as ``signed_measure``.  If
     ``filtered_complex`` is already a minimal-presentation slicer, its
     ``minpres_degree`` is used when neither argument is given.
+
+
+    The computation uses the
+    Hilbert signed measure :math:`\mu`, characterized by
+    :math:`\dim M(x) = \mu(\{y \mid y \le x\})`, and integrates it over the
+    grid.
+
+    For an already squeezed Slicer, an explicit ``grid`` that differs from the
+    stored one is a replacement grid: the represented grades (stored indices
+    decoded on the stored grid) are restricted to it. An unsqueezed Slicer is
+    first coarsened onto ``grid`` with ``grid_squeeze``, which moves each grade
+    to its nearest grid value.
 
     Parameters
     ----------
@@ -230,7 +242,7 @@ def hilbert_function(
     plot_kwargs : dict, optional
         Keyword arguments forwarded to ``multipers.plots.plot_surface`` or
         ``plot_surfaces``.
-    **kwargs : object
+    ``**kwargs`` : object
         Forwarded to ``signed_measure(..., invariant="hilbert")``.
 
     Returns
@@ -240,11 +252,26 @@ def hilbert_function(
         ``degrees``.  Each tensor has shape ``tuple(len(axis) for axis in
         grid)``.
 
-    Output
-    ------
-    numpy.ndarray or tuple[numpy.ndarray, ...]
-        Dense Hilbert tensor for ``degree``, or one dense tensor per entry of
-        ``degrees``. Each tensor has shape ``tuple(len(axis) for axis in grid)``.
+    Examples
+    --------
+    Two vertices born at ``(0, 0)`` and an edge at ``(1.5, 1.5)``, squeezed
+    onto the axes ``[0, 2]`` (so the edge is represented at ``(2, 2)``), then
+    evaluated on a replacement grid:
+
+    .. code-block:: python
+
+        import numpy as np
+        import multipers as mp
+        from multipers.invariants import hilbert_function
+
+        ctor = mp.Slicer(return_type_only=True)
+        s = ctor([[], [], [0, 1]], [0, 0, 1], [[0.0, 0.0], [0.0, 0.0], [1.5, 1.5]])
+        squeezed = s.grid_squeeze((np.array([0.0, 2.0]), np.array([0.0, 2.0])))
+        axis = np.array([0.0, 1.5, 2.0])
+        h = hilbert_function(squeezed, degree=0, grid=(axis, axis))
+        assert h.shape == (3, 3)
+        assert h[1, 1] == 2  # at (1.5, 1.5) the represented edge is not born yet
+        assert h[2, 2] == 1
     """
     filtered_complex = _as_slicer(filtered_complex)
     inferred_degree = None
@@ -323,14 +350,14 @@ def rank_invariant(
     ignore_infinite_filtration_values: bool = True,
     mobius: str = "auto",
 ):
-    """Evaluate dense rank-invariant tensors on a grid.
+    r"""Return rank invariants :math:`\mathrm{rk}(M(a) \to M(b))` as dense tensors on a grid.
 
-    For a persistence module ``M`` this is the two-point invariant
-    ``rho_M(a, b) = rank(M(a) -> M(b))`` for comparable grades ``a <= b``.
-    The output for each degree is a dense tensor of shape
-    ``grid_shape + grid_shape``: first the birth-coordinate axes, then the
-    death-coordinate axes.  Entries with incomparable birth/death pairs are
-    zero.
+    Here :math:`M` is the homology module of ``filtered_complex`` in the
+    requested degree. For ``n`` parameters and
+    ``grid_shape = tuple(len(axis) for axis in grid)``, each tensor has ``2n``
+    axes and shape ``grid_shape + grid_shape``: the first ``n`` axes index the
+    birth grade :math:`a` and the last ``n`` axes the death grade :math:`b`,
+    both on ``grid``. Entries with :math:`a \not\le b` are zero.
 
     The computation reconstructs the tensor from the rank signed measure.  Death
     coordinates in the signed measure use the opposite poset convention, so they
@@ -340,6 +367,12 @@ def rank_invariant(
     tensors in the same degree order as ``signed_measure``.  If
     ``filtered_complex`` is already a minimal-presentation slicer, its
     ``minpres_degree`` is used when neither argument is given.
+
+    For an already squeezed Slicer, an explicit ``grid`` that differs from the
+    stored one is a replacement grid: the represented grades (stored indices
+    decoded on the stored grid) are restricted to it. An unsqueezed Slicer is
+    first coarsened onto ``grid`` with ``grid_squeeze``, which moves each grade
+    to its nearest grid value.
 
     Parameters
     ----------
@@ -379,16 +412,31 @@ def rank_invariant(
         Dense rank tensor for ``degree``, or one dense rank tensor per entry of
         ``degrees``.  Each tensor has shape ``grid_shape + grid_shape``.
 
-    Output
-    ------
-    numpy.ndarray or tuple[numpy.ndarray, ...]
-        Dense rank tensor for ``degree``, or one dense rank tensor per entry of
-        ``degrees``. Each tensor has shape ``grid_shape + grid_shape``.
-
     References
     ----------
     Carlsson and Zomorodian, "The theory of multidimensional persistence",
     Discrete & Computational Geometry, 2009. DOI: 10.1007/s00454-009-9176-0.
+
+    Examples
+    --------
+    Two vertices born at ``(0, 0)`` and an edge at ``(1.5, 1.5)``, squeezed
+    onto the axes ``[0, 2]`` (so the edge is represented at ``(2, 2)``), then
+    evaluated on a replacement grid:
+
+    .. code-block:: python
+
+        import numpy as np
+        import multipers as mp
+        from multipers.invariants import rank_invariant
+
+        ctor = mp.Slicer(return_type_only=True)
+        s = ctor([[], [], [0, 1]], [0, 0, 1], [[0.0, 0.0], [0.0, 0.0], [1.5, 1.5]])
+        squeezed = s.grid_squeeze((np.array([0.0, 2.0]), np.array([0.0, 2.0])))
+        axis = np.array([0.0, 1.5, 2.0])
+        ranks = rank_invariant(squeezed, degree=0, grid=(axis, axis))
+        assert ranks.shape == (3, 3, 3, 3)
+        assert ranks[0, 0, 1, 1] == 2  # from (0, 0) to (1.5, 1.5)
+        assert ranks[0, 0, 2, 2] == 1  # from (0, 0) to (2, 2)
     """
     filtered_complex = _as_slicer(filtered_complex)
     inferred_degree = None

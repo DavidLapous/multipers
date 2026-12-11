@@ -650,6 +650,67 @@ def _grid_squeeze(
     threshold_min=None,
     threshold_max=None,
 ):
+    """Coarsen the grades onto a grid, storing grid indices or snapped values.
+
+    A squeezed Slicer stores, for each grade and parameter, an integer index
+    into ``filtration_grid`` (one 1D axis per parameter). The grade it
+    represents is the axis value at that index, which :meth:`unsqueeze`
+    decodes. A grade inside the range of an axis moves to its nearest axis
+    value, and a tie moves up: on the axis ``[0, 2]``, ``0.25`` goes to ``0``
+    and ``1`` goes to ``2``. A grade above the last axis value gets the index
+    ``len(axis)``, which decodes to ``+inf`` by default.
+
+    :param filtration_grid: One increasing 1D array (or array-API tensor) per
+        parameter. If ``None``, it is computed by
+        :func:`multipers.grids.compute_grid` with ``strategy``, ``resolution``,
+        ``threshold_min`` and ``threshold_max``.
+    :param strategy: Strategy passed to :func:`multipers.grids.compute_grid`.
+    :param resolution: Resolution passed to :func:`multipers.grids.compute_grid`.
+    :param coordinates: If true (the default), store grid indices and attach the
+        grid, so the result is squeezed. If false, replace each grade by the
+        axis value it snaps to and attach no grid.
+    :param inplace: If true, modify and return the receiver.
+    :param grid_strategy: Deprecated alias of ``strategy``.
+    :param threshold_min: Lower bounds passed to :func:`multipers.grids.compute_grid`.
+    :param threshold_max: Upper bounds passed to :func:`multipers.grids.compute_grid`.
+    :returns: The squeezed or snapped Slicer, as described below.
+
+    Which Slicer is modified and returned:
+
+    - Unsqueezed receiver with ``coordinates=True``: a new squeezed copy. The
+      receiver is unchanged unless ``inplace=True``.
+    - Unsqueezed receiver with ``coordinates=False``: the receiver itself,
+      snapped in place, even when ``inplace=False``.
+    - Squeezed receiver: :meth:`unsqueeze` first decodes it into a temporary
+      Slicer, which is then squeezed with the same ``coordinates`` and
+      ``inplace`` options. The receiver is never modified; with
+      ``inplace=True`` or ``coordinates=False``, the returned Slicer is that
+      temporary one. Without ``filtration_grid``, the new grid is computed
+      from the stored grid axes. The temporary Slicer holds the represented
+      grades, so an earlier coarsening is not undone.
+
+    Minimal-presentation marks are kept when the result is still minimal;
+    otherwise only the presentation degree is kept.
+
+    .. rubric:: Example
+
+    .. code-block:: python
+
+        import numpy as np
+        import multipers as mp
+
+        ctor = mp.Slicer(return_type_only=True)
+        s = ctor([[], [], [0, 1]], [0, 0, 1], [[0.0, 0.0], [0.0, 0.0], [1.5, 1.5]])
+        axes = (np.array([0.0, 2.0]), np.array([0.0, 2.0]))
+
+        squeezed = s.grid_squeeze(axes)  # a copy storing grid indices
+        assert squeezed.get_filtrations()[-1].tolist() == [1, 1]
+        assert squeezed.unsqueeze().get_filtrations()[-1].tolist() == [2.0, 2.0]
+        assert s.get_filtrations()[-1].tolist() == [1.5, 1.5]
+
+        assert s.grid_squeeze(axes, coordinates=False) is s  # snaps s itself
+        assert s.get_filtrations()[-1].tolist() == [2.0, 2.0]
+    """
     if grid_strategy is not None:
         warn(
             "`grid_strategy` is deprecated, use `strategy` instead.", DeprecationWarning
@@ -791,6 +852,40 @@ def _to_scc(
 
 
 def _unsqueeze(self, grid=None, inf_overflow=True):
+    """Decode a squeezed Slicer into a new Slicer whose grades are grid values.
+
+    Each stored index is replaced by the value at that index on the
+    corresponding axis of ``grid``. The result holds the represented grades,
+    not the grades before squeezing: a grade moved by coarsening stays moved,
+    so an edge at ``1.5`` squeezed onto the axes ``[0, 2]`` decodes to ``2.0``.
+
+    :param grid: One 1D array per parameter. Defaults to the stored
+        ``filtration_grid``; another grid decodes the same indices on its axes.
+        A Slicer without a stored grid needs an explicit one.
+    :param inf_overflow: If true (the default), indices past the end of an axis,
+        including the upper sentinels, decode to ``+inf``; if false, they decode
+        to the last axis value. Lower sentinels always decode to ``-inf`` (the
+        minimum value for an integer grid).
+    :returns: A new unsqueezed Slicer with the same backend, vineyard mode,
+        criticality, column and filtration container. Its dtype is the dtype of
+        the first grid axis when this build enables it, else ``float64`` for a
+        floating axis and checked ``int32`` for an integer axis. Presentation
+        marks and a retained generator basis are copied.
+
+    .. rubric:: Example
+
+    .. code-block:: python
+
+        import numpy as np
+        import multipers as mp
+
+        ctor = mp.Slicer(return_type_only=True)
+        s = ctor([[], [], [0, 1]], [0, 0, 1], [[0.0, 0.0], [0.0, 0.0], [1.5, 1.5]])
+        squeezed = s.grid_squeeze((np.array([0.0, 2.0]), np.array([0.0, 2.0])))
+        decoded = squeezed.unsqueeze()
+        assert not decoded.is_squeezed
+        assert decoded.get_filtrations()[-1].tolist() == [2.0, 2.0]
+    """
     grid = self.filtration_grid if grid is None else grid
     grid = sanitize_grid(grid, numpyfy=True)
     indexed = self._grade_encoding == "indexed"

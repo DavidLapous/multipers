@@ -626,7 +626,7 @@ def one_criticalify(
     resolution of the multifiltration (i.e., quasi-isomorphic 1-critical chain
     complex).
 
-    From [Fast free resolutions of bifiltered chain complexes](https://doi.org/10.48550/arXiv.2512.08652),
+    From `Fast free resolutions of bifiltered chain complexes <https://doi.org/10.48550/arXiv.2512.08652>`_,
     whose code is available here: https://bitbucket.org/mkerber/multi_critical
     """
     from multipers.simplex_tree_multi import is_simplextree_multi
@@ -725,21 +725,23 @@ def minimal_presentation(
     keep_generators: bool = False,
 ):
     """
-    Computes a minimal presentation of a (1-critical) multifiltered complex.
+    Compute a minimal presentation, by default a minimal free resolution, of the homology of a multifiltered complex.
 
-    Backend references:
+    ``degree=d`` returns one Slicer for :math:`H_d`; ``degrees=(d_0, d_1, ...)``
+    returns a tuple of such Slicers in the same order, computed in ``n_jobs``
+    threads. One of them is required. The result has ``minpres_degree`` set to
+    its degree, and ``is_minres`` is true for a full resolution.
 
-    - `mpfree`: [Fast minimal presentations of bi-graded persistence modules](https://doi.org/10.1137/1.9781611976472.16),
-      with code at https://bitbucket.org/mkerber/mpfree
-    - `2pac`: [Efficient Two-Parameter Persistence Computation via Cohomology](https://doi.org/10.4230/LIPIcs.SoCG.2023.15)
-    - `muphasa`: https://github.com/olivergafvert/muphasa
-    - `graph`: [Computing Betti Tables and Minimal Presentations of Zero-Dimensional Persistent Homology](https://doi.org/10.4230/LIPIcs.SoCG.2025.69)
+    ``full_resolution=True`` remains the default: the result is a minimal free
+    resolution, as named explicitly by :func:`minimal_resolution`. With
+    ``full_resolution=False``, it is a minimal presentation only.
 
-    Available backends include `mpfree`, `muphasa` (Muphasa backend, currently
-    at least 2-parameter and full_resolution=False only), `2pac` (2pac cohomology / dual
+    Available backends include ``mpfree``, ``muphasa`` (Muphasa backend, currently
+    at least 2-parameter and ``full_resolution=False`` only), ``2pac`` (2pac cohomology / dual
     transpose route, with 2pac's bounded-support assumptions), and
-    `2pac-homology` (the original direct homology route), and `graph` (for
-    graph-shaped presentations).
+    ``2pac-homology`` (the original direct homology route), and ``graph`` (for
+    graph-shaped presentations). Except for ``graph``, the input must be
+    1-critical: run :func:`one_criticalify` first on a multi-critical input.
 
     ``backend=None`` selects ``graph`` for H0 and ``mpfree`` for higher homology
     or ``keep_generators=True``.
@@ -749,8 +751,34 @@ def minimal_presentation(
     lifetimes are absent. Non-graph incidence and ``keep_generators`` are
     rejected; general algebraic presentations require an explicit compatible
     backend.
-    ``full_resolution=True`` remains the default; :func:`minimal_resolution`
-    names this request explicitly.
+
+    A ``SimplexTreeMulti`` input is converted to a Slicer first. Unless
+    ``force=True``, a Slicer that is already a minimal presentation (and a
+    resolution, if one is requested) is returned unchanged, except when
+    ``backend="graph"`` is passed explicitly.
+
+    Backend references:
+
+    - ``mpfree``: `Fast minimal presentations of bi-graded persistence modules <https://doi.org/10.1137/1.9781611976472.16>`_,
+      with code at https://bitbucket.org/mkerber/mpfree
+    - ``2pac``: `Efficient Two-Parameter Persistence Computation via Cohomology <https://doi.org/10.4230/LIPIcs.SoCG.2023.15>`_
+    - ``muphasa``: https://github.com/olivergafvert/muphasa
+    - ``graph``: `Computing Betti Tables and Minimal Presentations of Zero-Dimensional Persistent Homology <https://doi.org/10.4230/LIPIcs.SoCG.2025.69>`_
+
+    Examples
+    --------
+    The minimal free resolution of :math:`H_0` for two vertices joined by an edge:
+
+    .. code-block:: python
+
+        import multipers as mp
+        from multipers.ops import minimal_presentation
+
+        ctor = mp.Slicer(return_type_only=True)
+        s = ctor([[], [], [0, 1]], [0, 0, 1], [[0.0, 0.0], [0.0, 0.0], [2.0, 2.0]])
+        res = minimal_presentation(s, degree=0)  # graph backend, full resolution
+        assert res.minpres_degree == 0
+        assert res.is_minres
     """
     from joblib import Parallel, delayed
 

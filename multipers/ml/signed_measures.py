@@ -139,22 +139,22 @@ class FilteredComplex2SignedMeasure(BaseEstimator, TransformerMixin):
     ----------
         - degrees : list of degrees to compute. None correspond to the euler characteristic
         - filtration grid : the grid on which to compute.
-        If None, the fit will infer it from
+          If None, the fit will infer it from
         - fit_fraction : the fraction of data to consider for the fit, seed is controlled by the seed parameter
         - resolution : the resolution of this grid
         - filtration_quantile : filtrations values quantile to ignore
         - grid_strategy:str : 'regular' or 'quantile' or 'exact'
         - normalize filtration : if sparse, will normalize all filtrations.
         - expand : expands the simplextree to compute correctly the degree, for
-        flag complexes
+          flag complexes
         - invariant : the topological invariant to produce the signed measure.
-        Choices are "hilbert" or "euler". Will add rank invariant later.
+          Choices are "hilbert" or "euler". Will add rank invariant later.
         - num_collapse : Either an int or "full". Collapse the complex before
-        doing computation.
+          doing computation.
         - _möbius_inversion : if False, will not do the mobius inversion. output
-        has to be a matrix then.
+          has to be a matrix then.
         - enforce_null_mass : Returns a zero mass measure, by thresholding the
-        module if True.
+          module if True.
     """
 
     def __init__(

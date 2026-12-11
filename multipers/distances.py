@@ -287,9 +287,7 @@ def _orientation_from_invariant(invariant, dimension: int):
         return np.ones(dimension, dtype=np.float64)
 
     if not isinstance(invariant, str):
-        raise TypeError(
-            f"invariant must be None or a string. Got {type(invariant)!r}."
-        )
+        raise TypeError(f"invariant must be None or a string. Got {type(invariant)!r}.")
     invariant = invariant.lower().replace("-", "_")
     if invariant in {"hilbert", "hilbert_function", "euler", "euler_characteristic"}:
         return np.ones(dimension, dtype=np.float64)
@@ -302,7 +300,9 @@ def _orientation_from_invariant(invariant, dimension: int):
     )
 
 
-def _normalize_orientation(*, invariant, orientation, dimension: int, api, dtype, device):
+def _normalize_orientation(
+    *, invariant, orientation, dimension: int, api, dtype, device
+):
     if orientation is not None:
         if invariant is not None:
             raise ValueError("orientation and invariant are mutually exclusive.")
@@ -544,7 +544,9 @@ def integral_distance(
         strides[dim] = strides[dim + 1] * cell_counts[dim + 1]
 
     flat_indices = api.zeros((oriented_pts.shape[0],), dtype=api.int64, device=device)
-    active_cells = api.astensor(np.ones(oriented_pts.shape[0], dtype=bool), device=device)
+    active_cells = api.astensor(
+        np.ones(oriented_pts.shape[0], dtype=bool), device=device
+    )
     for dim, count in enumerate(cell_counts):
         indices = api.astype(
             api.searchsorted(axes[dim], oriented_pts[:, dim], side="left"),
@@ -868,13 +870,17 @@ def _parse_monte_carlo_line_reduction(line_reduction: str):
 
 
 def _reduce_monte_carlo_line_distances(weighted_distances, *, line_reduction: str, api):
-    reduction_kind, reduction_parameter = _parse_monte_carlo_line_reduction(line_reduction)
+    reduction_kind, reduction_parameter = _parse_monte_carlo_line_reduction(
+        line_reduction
+    )
     if reduction_kind == "max":
         return api.max(weighted_distances)
     if reduction_kind == "mean":
         return api.mean(weighted_distances)
     if reduction_kind == "softmax":
-        shifted = reduction_parameter * (weighted_distances - api.max(weighted_distances))
+        shifted = reduction_parameter * (
+            weighted_distances - api.max(weighted_distances)
+        )
         softmax_weights = api.exp(shifted)
         softmax_weights = softmax_weights / api.sum(softmax_weights)
         return api.sum(softmax_weights * weighted_distances)
@@ -1132,7 +1138,10 @@ def _python_monte_carlo_raw_distances(
     if wasserstein_order is None:
         return (
             hera_bottleneck_distances(
-                left_diagrams, right_diagrams, delta=line_distance_delta, n_jobs=int(n_jobs)
+                left_diagrams,
+                right_diagrams,
+                delta=line_distance_delta,
+                n_jobs=int(n_jobs),
             ),
             "bottleneck",
             np.inf,
@@ -1284,7 +1293,9 @@ def _matching_distance_scalar_prepared(
         timing.substep("validated_inputs")
 
         if strategy == "monte_carlo":
-            native_pair = _prepare_native_monte_carlo_matching_distance_pair(left, right)
+            native_pair = _prepare_native_monte_carlo_matching_distance_pair(
+                left, right
+            )
             route = "native" if native_pair is not None else "python"
             with timing.step(
                 "monte_carlo",
@@ -1361,7 +1372,7 @@ def _matching_distance_scalar_prepared(
             with timing.step("hera", details={"route": "hera"}) as step:
                 if not left.is_minpres or not right.is_minpres:
                     mp.logs.warn_superfluous_computation(
-                        "Didn't get a presentation as an input (hera strategy), calling mpfree."
+                        "Didn't get a presentation as an input (hera strategy), computing minimal presentations."
                     )
                     left = left.minpres(degree, full_resolution=False, force=False)
                     right = right.minpres(degree, full_resolution=False, force=False)
@@ -1568,7 +1579,9 @@ def matching_distance(
         and mc_basepoints is not None
         and mc_directions is not None
     ):
-        native_batch = _prepare_native_monte_carlo_matching_distance_batch(lefts, rights)
+        native_batch = _prepare_native_monte_carlo_matching_distance_batch(
+            lefts, rights
+        )
     if native_batch is not None:
         native_lefts, native_rights = native_batch
         with _mp_logs.timings(

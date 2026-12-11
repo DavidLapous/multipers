@@ -400,7 +400,7 @@ class PointCloud2SimplexTree(PointCloud2FilteredComplex):
 
 
 class FilteredComplexPreprocess(BaseEstimator, TransformerMixin):
-    """Apply common preprocessing steps to filtered complexes.
+    """Apply edge collapses and minimal-presentation reduction to filtered complexes.
 
     This transformer expects the nested structure returned by
     ``PointCloud2FilteredComplex`` (lists/tuples of SimplexTreeMulti or Slicer
@@ -408,6 +408,48 @@ class FilteredComplexPreprocess(BaseEstimator, TransformerMixin):
 
     1. Optional edge collapses when the item is a ``SimplexTreeMulti``.
     2. Optional minimal presentation reduction (typically for slicers).
+
+    ``transform`` returns a list with one entry per input item and keeps the
+    nesting of lists and tuples. With ``reduce_degrees``, each complex becomes a
+    tuple of minimal-presentation Slicers, one per degree in the order of
+    ``reduce_degrees``, as returned by
+    :func:`multipers.ops.minimal_presentation` with its default backend choice.
+    Without any option, items pass through unchanged (the same objects).
+
+    Parameters
+    ----------
+    num_collapses
+        Edge collapses applied in place to ``SimplexTreeMulti`` items: a number
+        of iterations, or ``"full"``. Slicer inputs raise ``ValueError``.
+    reduce_degrees
+        Homological degrees of the minimal presentations to compute. Requires
+        ``multipers.ops``, which is not available on Windows.
+    expand_dim
+        Expansion dimension (above 1) applied after the edge collapses; ignored
+        without ``num_collapses``.
+    vineyard, pers_backend, column_type, dtype, kcritical, filtration_container
+        Slicer options used to convert or cast items before the reduction, and
+        to convert ``SimplexTreeMulti`` items for ``output_type="slicer"``.
+    output_type
+        ``None`` keeps the item type, ``"slicer"`` converts
+        ``SimplexTreeMulti`` items to Slicers, and ``"simplextree"`` converts
+        Slicers to ``SimplexTreeMulti``. ``"simplextree"`` cannot be combined
+        with ``reduce_degrees``: ``fit`` raises ``ValueError``.
+    n_jobs
+        Number of threads over the input items.
+
+    Examples
+    --------
+    .. code-block:: python
+
+        import multipers as mp
+        from multipers.ml.filtered_complex import FilteredComplexPreprocess
+
+        ctor = mp.Slicer(return_type_only=True)
+        s = ctor([[], [], [0, 1]], [0, 0, 1], [[0.0, 0.0], [0.0, 0.0], [2.0, 2.0]])
+        [(presentation,)] = FilteredComplexPreprocess(reduce_degrees=(0,)).fit_transform([s])
+        assert presentation.minpres_degree == 0
+        assert FilteredComplexPreprocess().fit_transform([s])[0] is s
     """
 
     def __init__(

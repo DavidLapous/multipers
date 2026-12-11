@@ -31,30 +31,60 @@ def Slicer(
     _shift_dimension: int = 0,
 ) -> mps.Slicer_type:
     """
-    Given a simplextree, slicer, or SCC file path,
-    returns a structure that can compute persistence on line (or more)
-    slices, eventually vineyard update, etc.
+    Build a Slicer from a filtered complex, or return its configured constructor.
 
-    This can be used to compute interval-decomposable module approximations
-    or signed measures, using, e.g.
+    A Slicer holds a multifiltered chain complex (boundaries, dimensions and
+    grades) and computes one-parameter persistence on lines or other slices,
+    optionally with vineyard updates. It is the usual input of, e.g.,
 
     - ``multipers.module_approximation(this, *args)``
     - ``multipers.signed_measure(this, *args)``
 
+    Construction does not reduce the complex: compute minimal presentations
+    explicitly with :func:`multipers.ops.minimal_presentation`.
+
     Parameters
     ----------
     st
-        SimplexTreeMulti, slicer, or path to an SCC file.
-    backend
-        slicer backend, e.g, "matrix", "clement", "graph"
-    column_type
-        Matrix and Clement column type, e.g. "unordered_set" (the default) or "vector".
-        Graph and GudhiCohomology have no column: they ignore it, including one
-        inherited from a slicer input, and report ``col_type=None``.
+        ``SimplexTreeMulti``, Slicer, path to an SCC file, or ``None`` for an
+        empty Slicer. A Slicer source provides default dtype, criticality,
+        filtration container, vineyard mode and column, and its backend when
+        the vineyard mode is unchanged. A ``SimplexTreeMulti`` provides default
+        dtype, criticality and filtration container. Other inputs raise an
+        error (``TypeError``, or ``ValueError`` with the Graph backend); build
+        explicit data with ``return_type_only=True``.
     vineyard
-        vineyard capable (may slow down computations if true)
+        Vineyard capable (may slow down computations if true). Defaults to the
+        mode of a Slicer source, else ``False``.
+    dtype
+        Grade dtype. Defaults to the source dtype, else ``float64``.
+    kcritical
+        Whether generators have several critical grades. Defaults to the
+        source criticality, else ``False``.
+    column_type
+        Column type of the Matrix and Clement backends, e.g. ``"unordered_set"``
+        (the default) or ``"vector"``; ``multipers.slicer.available_columns``
+        lists the enabled choices. Graph and GudhiCohomology have no column:
+        they ignore it, including one inherited from a slicer input, and report
+        ``col_type=None``.
+    backend
+        Persistence backend, case insensitive: ``"Matrix"``, ``"Clement"``
+        (vineyard only), ``"Graph"`` or ``"GudhiCohomology"`` (non-vineyard
+        only); ``multipers.slicer.available_pers_backend`` lists the enabled
+        ones. Without a backend, a Slicer source keeps its backend when the
+        vineyard mode is unchanged; otherwise ``vineyard=False`` selects
+        ``"GudhiCohomology"`` and ``vineyard=True`` selects ``"Matrix"``.
+        Combinations this build does not enable raise ``ValueError``.
+    filtration_container
+        Grade storage. Defaults to the source container, else
+        ``"contiguous"``; ``multipers.slicer.available_filtration_container``
+        lists the choices.
+    max_dim
+        Deprecated: any value other than ``None`` raises ``DeprecationWarning``.
     return_type_only
-        return a configured constructor for the native Slicer.
+        If false (the default), return an ordinary Slicer. If true, return a
+        configured constructor for the native Slicer instead; ``st`` then only
+        provides defaults and is not converted.
         Its numeric array inputs are prepared on CPU through the array API before
         native conversion. Accelerator inputs are copied without moving or
         mutating the originals. Boundary maps still require integer sequences.
@@ -63,8 +93,9 @@ def Slicer(
 
     Returns
     -------
-    Slicer_type
-        The corresponding slicer.
+    Slicer_type or callable
+        The corresponding slicer, or with ``return_type_only=True`` a callable
+        that builds slicers with this configuration.
 
     Notes
     -----
@@ -103,6 +134,20 @@ def Slicer(
     generators of dimension ``d``. Other complexes raise ``ValueError`` when
     persistence is computed. Empty and cycle-closing relations give essential
     bars in degree ``d + 1``.
+
+    Examples
+    --------
+    A configured Graph constructor, applied to two vertices and an edge:
+
+    .. code-block:: python
+
+        import multipers as mp
+
+        ctor = mp.Slicer(return_type_only=True, backend="graph")
+        s = ctor([[], [], [0, 1]], [0, 0, 1], [[0.0, 0.0], [0.0, 0.0], [1.0, 1.0]])
+        assert (s.pers_backend, s.col_type, len(s)) == ("Graph", None, 3)
+        assert mp.Slicer().pers_backend == "GudhiCohomology"
+        assert mp.Slicer(vineyard=True).pers_backend == "Matrix"
     """
     if max_dim is not None:
         raise DeprecationWarning("deprecated parameter.")

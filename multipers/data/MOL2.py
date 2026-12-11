@@ -105,7 +105,7 @@ def get_data_path_JC(type="dict"):
     elif type == "list":
         out = []
     else:
-        raise TypeError(f"Type {out} not supported")
+        raise TypeError(f"Type {type} not supported")
     for stuff in listdir(JC_path):
         if stuff.startswith("target_"):
             current_letter = stuff[-1]
@@ -248,7 +248,7 @@ def EF_AUC(distances: np.ndarray, labels: np.ndarray, anchors_in_test=0):
     assert distances.ndim == 2
     indices = np.argsort(distances, axis=1)
     out = []
-    for i in range(1, distances.size):
+    for i in range(1, distances.shape[1] + 1):
         proportion_of_good_indices = (
             labels[indices[:, :i]].sum(axis=1).mean() - anchors_in_test
         ) / min(i, labels.sum() - anchors_in_test)
@@ -467,8 +467,8 @@ class Molecule2SimplexTree(BaseEstimator, TransformerMixin):
     Parameters
     ----------
      - filtrations : list of filtration names. Available ones : 'charge', 'atomic_mass', 'bond_length', 'bond_type'. Others are ignored.
-     - graph : bool. If true, will use the graph given by the molecule, otherwise, a Rips Complex Based on the distance. '
-     In that case bond_length is ignored (it's the 1rst parameter).
+     - graph : bool. If true, will use the graph given by the molecule, otherwise, a Rips Complex Based on the distance.
+       In that case bond_length is ignored (it's the 1rst parameter).
     """
 
     def __init__(

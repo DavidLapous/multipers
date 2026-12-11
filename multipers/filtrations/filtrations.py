@@ -111,47 +111,72 @@ def RipsLowerstar(
     sparse: Optional[float] = None,
     verbose: bool = False,
 ):
-    """
-    Build Rips-lower-star bifiltration.
+    r"""
+    Build a Rips-lower-star bifiltration as a ``SimplexTreeMulti``.
 
     First parameter is usual Rips scale. Remaining parameter(s) are lower-star
-    coordinates induced by vertex values in `function`.
+    coordinates induced by vertex values in ``function``.
 
-    For scalar `f : X -> R`, intended continuum model is sublevel-offset family
+    For scalar :math:`f : X \to \mathbb{R}`, intended continuum model is sublevel-offset family
 
-    ```
-    O_{r,s}(f) = union_{x in X, f(x) <= s} B(x, r).
-    ```
+    .. math::
+
+        O_{r,s}(f) = \bigcup_{x \in X,\ f(x) \le s} B(x, r).
 
     Its discrete Rips analogue is
 
-    ```
-    R_{r,s}(f) = R_r(X_s),
-    X_s = {x in X | f(x) <= s},
-    ```
+    .. math::
 
-    where `R_r(X_s)` is the Rips complex at scale `r` on the sublevel vertex
+        R_{r,s}(f) = R_r(X_s), \qquad X_s = \{x \in X \mid f(x) \le s\},
+
+    where :math:`R_r(X_s)` is the Rips complex at scale :math:`r` on the sublevel vertex
     set. This constructor implements that Rips proxy and then applies lower-star
     extension along each extra function coordinate.
+
+    The Rips scale is an edge length: an edge between :math:`x_i` and
+    :math:`x_j` has first grade :math:`D_{ij}`, the distance itself (not half of
+    it). The returned complex holds vertices and edges; use its ``expansion``
+    method for higher simplices.
 
     Parameters
     ----------
     points, distance_matrix:
         Provide either point cloud or pairwise distance matrix.
     function:
-        Vertex function values of shape `(n,)` or `(n, q)`. If omitted, this
-        returns ordinary 1-parameter Rips complex as `SimplexTreeMulti`.
+        Vertex function values of shape ``(n,)`` or ``(n, q)``. If omitted, this
+        returns ordinary 1-parameter Rips complex as ``SimplexTreeMulti``.
     threshold_radius:
-        Maximal Rips edge length. Defaults to `min_i max_j D[i,j]`.
+        Maximal Rips edge length. Defaults to :math:`\min_i \max_j D_{ij}`.
     sparse:
         Optional Gudhi sparse-Rips parameter.
     verbose:
         Emit timing logs.
 
+    Returns
+    -------
+    SimplexTreeMulti
+        With ``1 + q`` parameters, or one parameter without ``function``.
+
     Notes
     -----
     If autodiff-tracked inputs are detected, output is grid-squeezed so the
     filtration grid stores the exact differentiable coordinate values.
+
+    Examples
+    --------
+    Two points at distance ``2`` with vertex values ``0`` and ``1``:
+
+    .. code-block:: python
+
+        import numpy as np
+        import multipers as mp
+
+        st = mp.filtrations.RipsLowerstar(
+            points=np.array([[0.0], [2.0]]),
+            function=np.array([0.0, 1.0]),
+            threshold_radius=2.0,
+        )
+        assert st.filtration([0, 1]).tolist() == [2.0, 1.0]  # (edge length, max vertex value)
     """
     with _mp_logs.timings(
         "RipsLowerstar",
@@ -369,7 +394,7 @@ def DelaunayLowerstar(
     clear: bool = True,
     interlevel: bool = False,
 ):
-    """
+    r"""
     Build Delaunay-lower-star bifiltration for low-dimensional Euclidean data.
 
     Reference: Alonso et al., "Delaunay bifiltrations of functions on point
@@ -379,10 +404,9 @@ def DelaunayLowerstar(
 
     For scalar `phi : X -> R`, intended continuum model is sublevel-offset family
 
-    ```
-    O_{r,s}(phi) = O_r(X_s),
-    X_s = {x in X | phi(x) <= s}.
-    ```
+    .. math::
+
+        O_{r,s}(\varphi) = O_r(X_s), \qquad X_s = \{x \in X \mid \varphi(x) \le s\}.
 
     For bifunction `phi : X -> R^2`, grades are `(geometric_scale, f1, f2)`.
     For `interlevel=True`, scalar values `f` are encoded as bifunction
@@ -682,38 +706,54 @@ def DelaunayCodensity(
 
 
 def Cubical(image: ArrayLike, **slicer_kwargs):
-    """
-    Build lower-star cubical filtration from image / volume data.
+    r"""
+    Build lower-star cubical filtration from image / volume data, as a Slicer.
 
-    The last axis is interpreted as the number of filtration parameters. For a
-    scalar image `phi`, vertices inherit their pixel/voxel values and each
+    The last axis is interpreted as the number of filtration parameters, so a
+    scalar image needs a trailing axis of length ``1``. For a
+    scalar image :math:`\varphi`, vertices inherit their pixel/voxel values and each
     higher-dimensional cubical cell is born at the maximum value of its
     vertices:
 
-    ```
-    birth(sigma) = max_{v vertex of sigma} phi(v).
-    ```
+    .. math::
+
+        \mathrm{birth}(\sigma) = \max_{v \text{ vertex of } \sigma} \varphi(v).
 
     The resulting sublevel filtration is
 
-    ```
-    K_a = {sigma | birth(sigma) <= a}.
-    ```
+    .. math::
+
+        K_a = \{\sigma \mid \mathrm{birth}(\sigma) \le a\}.
 
     For multi-parameter input, same max-vertex rule is applied coordinatewise.
 
     Parameters
     ----------
     image:
-        Array of shape `(*image_resolution, num_parameters)`.
-    **slicer_kwargs:
-        Extra keyword arguments forwarded to `multipers.Slicer(...)` when
-        constructing returned object.
+        Array of shape ``(*image_resolution, num_parameters)``.
+    ``**slicer_kwargs``:
+        Extra keyword arguments forwarded to ``multipers.Slicer(return_type_only=True, ...)``
+        when constructing returned object, e.g. ``backend`` or ``vineyard``. A
+        ``dtype`` must match the image dtype, and ``verbose`` only enables
+        timing logs.
 
     Notes
     -----
     If autodiff-tracked input is detected, image values are first pushed to a
     discrete filtration grid and that grid is attached to the returned object.
+
+    Examples
+    --------
+    A 2 x 2 scalar image, with its parameter axis last:
+
+    .. code-block:: python
+
+        import numpy as np
+        import multipers as mp
+
+        image = np.array([[0.0, 1.0], [2.0, 3.0]])[:, :, None]  # shape (2, 2, 1)
+        s = mp.filtrations.Cubical(image)
+        assert s.num_parameters == 1
     """
     from multipers import Slicer
 
@@ -1383,7 +1423,7 @@ def RhomboidBifiltration(
     degree: int,
     verbose: bool = False,
 ):
-    """
+    r"""
     Build rhomboid-tiling model for multicover bifiltration.
 
     Reference: Kerber, Lesnick, Corbet, and Osang, "Computing the Multicover
@@ -1393,9 +1433,9 @@ def RhomboidBifiltration(
     For a finite point cloud `X`, multicover bifiltration is indexed by scale
     `r` and cover parameter `k`, with
 
-    ```
-    Cov_{r,k}(X) = {z | z lies within distance r of at least k points of X}.
-    ```
+    .. math::
+
+        \mathrm{Cov}_{r,k}(X) = \{z \mid z \text{ lies within distance } r \text{ of at least } k \text{ points of } X\}.
 
     This constructor returns a 1-critical bifiltered model based on rhomboid
     tilings, quasi-isomorphic to the multi-critical multicover bifiltration.

@@ -234,7 +234,7 @@ def birth_curves(
         Minimum plotted curve length. Does not filter returned curves.
     plot_kwargs : dict, optional
         Keyword arguments forwarded to ``plot_end_curve``.
-    **infer_grid_kwargs : object
+    ``**infer_grid_kwargs`` : object
         Additional keyword arguments forwarded to ``compute_grid``.
 
     Output
@@ -380,7 +380,7 @@ def death_curves(
     plot, min_length, plot_kwargs
         Plotting options forwarded to ``multipers.plots.plot_end_curve``;
         ``min_length`` does not filter returned curves.
-    **infer_grid_kwargs : object
+    ``**infer_grid_kwargs`` : object
         Additional keyword arguments forwarded to ``compute_grid``.
 
     Availability

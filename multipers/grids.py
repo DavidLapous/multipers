@@ -135,21 +135,66 @@ def compute_grid(
     api=None,
 ):
     """
-    Computes a grid from filtration values, using some strategy.
+    Compute one sorted grid axis per parameter from filtration values, using some strategy.
 
-    Input
-    -----
+    Parameters
+    ----------
+    x
+        Filtration values to grid, one of:
 
-    - `filtrations_values`: `Iterable[filtration of parameter for parameter]`
-       where `filtration_of_parameter` is a array[float, ndim=1]
-     - `resolution`:Optional[int|tuple[int]]
-     - `strategy`: either exact, regular, regular_closest, regular_left, partition, quantile, or precomputed.
-     - `unique`: if true, doesn't repeat values in the output grid.
-     - `drop_quantiles` : drop some filtration values according to these quantiles
-    Output
-    ------
+        - a Slicer, ``SimplexTreeMulti`` or MMA module, whose filtration values
+          are used; a squeezed Slicer or ``SimplexTreeMulti`` uses its stored
+          ``filtration_grid`` axes instead;
+        - a NumPy array of shape ``(num_parameters, num_values)``, one row per
+          parameter;
+        - a sequence with one 1D array or array-API tensor per parameter.
+    resolution
+        Number of values per axis, as one int or one int per parameter.
+        Required by every strategy except ``"exact"``, which rejects it.
+    strategy
+        One of
 
-    Iterable[array[float, ndim=1]] : the 1d-grid for each parameter.
+        - ``"exact"``: every distinct value, sorted;
+        - ``"regular"``: ``resolution`` evenly spaced values from the minimum to
+          the maximum (not differentiable);
+        - ``"regular_closest"``: the values closest to an evenly spaced
+          subdivision;
+        - ``"regular_left"``: for each point of an evenly spaced subdivision,
+          the smallest value at or above it;
+        - ``"partition"``: values selected with ``numpy.partition`` (not
+          differentiable);
+        - ``"quantile"``: ``resolution`` quantiles of the values;
+        - ``"precomputed"``: the exact axes, as for ``"exact"``.
+    unique
+        If true, doesn't repeat values in the output grid.
+    drop_quantiles
+        ``(lower, upper)`` quantiles of the values dropped before the
+        ``"quantile"`` strategy; other strategies ignore it.
+    dense
+        If true, return the Cartesian product of the axes instead of the axes.
+    threshold_min, threshold_max
+        One lower or upper bound per parameter (``None`` entries allowed).
+        Values outside the bounds are dropped before the strategy applies.
+    force_contiguous
+        If true (the default), return a tuple of contiguous axes.
+    api
+        Array-API namespace override; inferred from ``x`` by default.
+
+    Returns
+    -------
+    tuple of 1D arrays
+        One sorted axis per parameter, or their Cartesian product when
+        ``dense=True``. An input without parameters gives an empty list.
+
+    Examples
+    --------
+    .. code-block:: python
+
+        import numpy as np
+        from multipers.grids import compute_grid
+
+        grid = compute_grid(np.array([[2, 0, 2], [4, 1, 4]]))  # one row per parameter
+        assert [axis.tolist() for axis in grid] == [[0, 2], [1, 4]]
     """
 
     # Extract initial_grid and api using the helper function
@@ -755,12 +800,15 @@ def evaluate_mod_in_grid(mod, grid, box=None):
 
     Input
     -----
-     - mod: PyModule
-     - grid: Iterable of 1d array, for num_parameters
-    Ouput
-    -----
+
+    - mod: PyModule
+    - grid: Iterable of 1d array, for num_parameters
+
+    Output
+    ------
+
     torch-compatible module in the format:
-    (num_degrees) x (num_interval of degree) x ((num_birth, num_parameter), (num_death, num_parameters))
+    ``(num_degrees) x (num_interval of degree) x ((num_birth, num_parameter), (num_death, num_parameters))``
 
     """
     (birth_sizes, death_sizes), births, deaths = mod.to_flat_idx(grid)

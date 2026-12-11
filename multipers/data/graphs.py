@@ -251,9 +251,7 @@ def compute_fiedler(graphs: list[nx.Graph], progress=1):
 def compute_hks(graphs: list[nx.Graph], t: float, progress=1):
     def _hks(g: nx.Graph):
         w, vps = np.linalg.eig(
-            nx.laplacianmatrix.normalized_laplacian_matrix(
-                g, nodelist=g.nodes()
-            ).toarray()
+            nx.normalized_laplacian_matrix(g, nodelist=list(g.nodes())).toarray()
         )  # order is given by g.nodes order
         w = w.view(dtype=float)
         vps = vps.view(dtype=float)
