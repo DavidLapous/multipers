@@ -486,8 +486,8 @@ class FilteredComplexPreprocess(BaseEstimator, TransformerMixin):
             else:
                 cplx = cplx.astype(
                     vineyard=self.vineyard,
-                    backend=self.pers_backend,
-                    column_type=self.column_type,
+                    pers_backend=self.pers_backend,
+                    col=self.column_type,
                     dtype=self.dtype,
                     kcritical=self.kcritical,
                     filtration_container=self.filtration_container,
