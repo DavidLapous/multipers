@@ -31,6 +31,7 @@ from multipers.grids import (
 
 Slicer_type = _nb.Slicer
 _from_packed = _nb._from_packed
+_from_squeezed_packed = _nb._from_squeezed_packed
 available_columns = set(_nb.available_columns)
 available_dtype = {np.dtype(dtype).type for dtype in _nb.available_dtype}
 available_pers_backend = set(_nb.available_pers_backend)

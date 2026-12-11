@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -103,6 +104,33 @@ nb::object build_packed(Packed_array<std::int64_t, 1> offsets,
   // The default backend row of the core, like every runtime-configured Slicer.
   return runtime::publish(Slicer(std::move(complex), multipers::persistence_provider::default_backend().factory));
 }
+
+// Indexed one-critical grades in the core's own index types, copied once into the owned packed complex. The Slicer
+// lives in grade-code space: its grid is the read-only identity int32 grid of the checked axis lengths, set on the
+// grid's backing attribute as in _grid_squeeze_exact_raw, since the setter's checks hold by construction.
+nb::object build_indexed(Packed_array<Chain_offset, 1> offsets,
+                         Packed_array<Cell_id, 1> faces,
+                         Packed_array<Chain_dimension, 1> dimensions,
+                         Packed_array<Grade_index, 2> codes,
+                         Packed_array<Chain_offset, 1> axes) {
+  if (codes.shape(1) != axes.size()) throw std::invalid_argument("grade_indices must have one column per axis.");
+  auto complex =
+      Complex::from_owned(std::vector<Chain_offset>(offsets.data(), offsets.data() + offsets.size()),
+                          std::vector<Cell_id>(faces.data(), faces.data() + faces.size()),
+                          std::vector<Chain_dimension>(dimensions.data(), dimensions.data() + dimensions.size()),
+                          std::vector<Grade_index>(codes.data(), codes.data() + codes.size()),
+                          std::vector<Chain_offset>(axes.data(), axes.data() + axes.size()));
+  auto grid = multipers::nanobind_utils::tuple_from_size(axes.size(), [&](std::size_t p) {
+    const std::size_t length = axes.data()[p];
+    auto* axis = new std::vector<std::int32_t>(length);
+    std::iota(axis->begin(), axis->end(), 0);
+    nb::capsule owner(axis, &multipers::nanobind_utils::delete_vector_capsule<std::int32_t>);
+    return nb::cast(nb::ndarray<nb::numpy, const std::int32_t, nb::ndim<1>>(axis->data(), {length}, owner));
+  });
+  auto out = runtime::publish(Slicer(std::move(complex), multipers::persistence_provider::default_backend().factory));
+  out.attr("_filtration_grid") = grid;
+  return out;
+}
 }  // namespace
 
 NB_MODULE(_slicer_nanobind, m) {
@@ -178,6 +206,15 @@ NB_MODULE(_slicer_nanobind, m) {
       "generator_dimensions"_a.noconvert(),
       "grade_indptr"_a.noconvert(),
       "grades_flat"_a.noconvert());
+  // Five buffers with unsigned uint64/uint32 CSR, int32 codes and uint64 axis lengths publish an indexed one-critical
+  // Slicer on the identity grid of those axes.
+  m.def("_from_squeezed_packed",
+        &build_indexed,
+        "boundary_indptr"_a.noconvert(),
+        "boundary_flat"_a.noconvert(),
+        "generator_dimensions"_a.noconvert(),
+        "grade_indices"_a.noconvert(),
+        "axis_lengths"_a.noconvert());
   m.def("_graph_mph0_minimal_presentation",
         &mpnb::graph_mph0_minimal_presentation,
         "slicer"_a,
