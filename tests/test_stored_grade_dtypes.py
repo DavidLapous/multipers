@@ -83,14 +83,83 @@ def test_any_input_dtype_converts_to_the_stored_dtype():
         _slicer(np.int32, np.array([[0, 1], [1, 0], [2, 2**40]], np.int64))
 
 
-def test_scalar_slices_of_any_input_dtype():
+@pytest.mark.parametrize("name", CANONICAL)
+def test_readonly_strided_scalar_slices(name):
+    s = _slicer(backend="matrix", vineyard=True)
+    values = np.array([[5, -1, 2, -1, 0], [7, -1, 3, -1, 0]], dtype=name)[:, ::-2]
+    values.flags.writeable = False
+    batch = s.compute_persistence(values)
+    for i, method in enumerate((s.initialize_persistence_computation, s.update_persistence_computation)):
+        method(one_filtration=values[i])
+        expected = [[0, np.inf], [2, 5] if i == 0 else [3, 7]]
+        np.testing.assert_array_equal(_rows(s.get_barcode()[0]), expected)
+        np.testing.assert_array_equal(_rows(batch[i][0]), expected)
+
+
+@pytest.mark.parametrize("dtype", [np.int32, np.int64])
+def test_scalar_slices_decode_infinities_in_the_input_dtype(dtype):
     s = _slicer(np.float64)
-    s.initialize_persistence_computation(one_filtration=np.array([0, 1, 2], np.float64))
-    expected = s.get_barcode()
-    for slice_values in (np.array([0, 1, 2], np.float32), np.array([0, 1, 2], np.int64), np.array([0, 1, 2], np.int32)):
-        s.initialize_persistence_computation(one_filtration=slice_values)
-        for bars, reference in zip(s.get_barcode(), expected):
-            np.testing.assert_array_equal(bars, reference)
+    values = np.array([np.iinfo(dtype).min, 1, np.iinfo(dtype).max], dtype)
+    s.initialize_persistence_computation(one_filtration=values)
+    expected = [[-np.inf, np.inf], [1, np.inf]]
+    np.testing.assert_array_equal(_rows(s.get_barcode()[0]), expected)
+    np.testing.assert_array_equal(_rows(s.compute_persistence(values)[0]), expected)
+
+
+@pytest.mark.parametrize("dtype", [np.uint32, np.uint64, np.float16, np.bool_])
+def test_slice_and_grid_inputs_reject_implicit_conversion(dtype):
+    s = _slicer()
+    values = np.array([0, 1, 2], dtype)
+    with pytest.raises(TypeError):
+        s.initialize_persistence_computation(one_filtration=values)
+    with pytest.raises(TypeError):
+        s.compute_persistence(values)
+    with pytest.raises(TypeError):
+        s.coarsen_on_grid_copy([np.arange(3, dtype=np.int32), values])
+
+
+@pytest.mark.parametrize("bad_axis", [np.array(1), np.array([[0, 1, 2]])])
+def test_scalar_slices_and_grid_axes_require_one_dimension(bad_axis):
+    s = _slicer()
+    with pytest.raises(TypeError):
+        s.initialize_persistence_computation(one_filtration=bad_axis)
+    with pytest.raises(TypeError):
+        s.coarsen_on_grid_inplace([bad_axis, bad_axis], True)
+
+
+def test_native_batch_requires_a_matrix():
+    with pytest.raises(TypeError):
+        _slicer()._compute_persistence_on_slices(np.arange(3))
+
+
+@pytest.mark.parametrize("name", ENABLED)
+def test_readonly_strided_grid_projects_physical_grades(name):
+    axis = np.array([3, -1, 1, -1, 0], dtype=name)[::-2]
+    axis.flags.writeable = False
+    q = _slicer().grid_squeeze([axis, axis])
+    q.filtration_grid = (axis, axis)
+    bars = q.push_to_line([0, 0], [1, 1]).compute_persistence()[0]
+    assert bars.dtype == np.dtype(name)
+    inf = np.iinfo(name).max if np.issubdtype(name, np.integer) else np.inf
+    np.testing.assert_array_equal(_rows(bars), np.array([[1, 3], [1, inf]], dtype=name))
+
+
+@pytest.mark.parametrize("backend", ["torch", "jax.numpy"])
+def test_cpu_tensor_grid_and_scalar_slices(backend):
+    xp = pytest.importorskip(backend)
+    if backend == "torch":
+        axis = xp.tensor([0.0, 1.0, 3.0], dtype=xp.float64, device="cpu", requires_grad=True)
+        inf = np.inf
+    else:
+        axis = xp.asarray([0, 1, 3], dtype=xp.int32)
+        inf = np.iinfo(np.int32).max
+    s = _slicer()
+    q = s.grid_squeeze([axis, axis])
+    assert isinstance(q.filtration_grid[0], type(axis))
+    if backend == "torch":
+        assert q.filtration_grid[0].requires_grad
+    np.testing.assert_array_equal(_rows(s.compute_persistence(axis)[0]), [[0, np.inf], [1, 3]])
+    np.testing.assert_array_equal(_rows(q.push_to_line([0, 0]).compute_persistence()[0]), [[1, 3], [1, inf]])
 
 
 @pytest.mark.parametrize("name", ENABLED)

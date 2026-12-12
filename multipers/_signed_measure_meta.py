@@ -14,6 +14,7 @@ from multipers.simplex_tree_multi import (
 )
 from multipers.slicer import (
     Slicer_type,
+    _grid_axes,
     _hilbert_signed_measure,
     _rank_from_slicer,
     _signed_measure_from_slicer,
@@ -348,9 +349,9 @@ def signed_measure(
             print("Coarsening complex...", end="", flush=True)
             t0 = time.time()
         if is_squeezed and slicer_input and invariant != "euler":
-            target = tuple(to_numpy(axis, contiguous=True) for axis in grid)
-            source = tuple(to_numpy(axis, contiguous=True) for axis in retained_grid)
-            filtered_complex_ = filtered_complex._restrict_to_grid(target, source)
+            filtered_complex_ = filtered_complex._restrict_to_grid(
+                _grid_axes(grid), _grid_axes(retained_grid)
+            )
             # The native restriction already validated the axes.
             filtered_complex_._filtration_grid = grid
         else:

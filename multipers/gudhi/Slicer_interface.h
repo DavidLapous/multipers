@@ -234,22 +234,6 @@ inline decltype(auto) dispatch_grade_scalar(Grade_scalar scalar, Function&& func
   return multipers::stored_grades::dispatch(scalar, std::forward<Function>(function));
 }
 
-// Input arrays keep all four dtypes, whatever this build stores; callers convert them to a stored or worker type.
-template <typename Function>
-inline decltype(auto) dispatch_input_scalar(Grade_scalar scalar, Function&& function) {
-  switch (scalar) {
-    case Grade_scalar::Int32:
-      return function.template operator()<std::int32_t>();
-    case Grade_scalar::Int64:
-      return function.template operator()<std::int64_t>();
-    case Grade_scalar::Float32:
-      return function.template operator()<float>();
-    case Grade_scalar::Float64:
-      return function.template operator()<double>();
-  }
-  throw std::invalid_argument("Unsupported input scalar.");
-}
-
 template <typename Function>
 inline decltype(auto) dispatch_grade_scalar(Grade_view view, Function&& function) {
   return dispatch_grade_scalar(view.encoding == Grade_encoding::Indexed ? Grade_scalar::Int32 : view.scalar,

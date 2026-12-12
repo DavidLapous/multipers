@@ -2,7 +2,6 @@
 #define MP_PY_SLICER_NANOBIND_H_INCLUDED
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -15,6 +14,7 @@
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
+#include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 #include <nanobind/stl/optional.h>
 #include "ext_interface/nanobind_registry_helpers.hpp"
@@ -24,6 +24,7 @@
 #include "gudhi/Module_interface.h"
 #include <gudhi/Projective_cover_kernel.h>
 #include <gudhi/Multi_persistence/Box.h>
+#include <gudhi/Multi_persistence/filtration_value_conversions.h>
 #include <gudhi/Multi_persistence/tensor_helpers.h>
 #include <gudhi/hilbert_signed_measure.h>
 #include <gudhi/rank_invariant.h>
@@ -101,82 +102,53 @@ std::vector<std::vector<T>> matrix_from_python(nb::handle input) {
   return rows;
 }
 
-inline std::vector<double> scalar_slice_from_python(nb::handle input) {
-  require_cpu(input);
-  nb::object buffer = nb::borrow<nb::object>(input);
-  nb::ndarray<nb::ro> array;
-  if (!nb::try_cast(buffer, array, false)) {
-    buffer = nb::module_::import_("numpy").attr("asarray")(buffer);
-    array = nb::cast<nb::ndarray<nb::ro>>(buffer);
+// Input grades keep all four dtypes even in builds with fewer stored types. Only axes need unit stride.
+template <typename T, std::size_t Rank, typename... Layout>
+using Grade_array = nb::ndarray<const T, nb::ndim<Rank>, nb::device::cpu, Layout...>;
+
+template <std::size_t Rank, typename... Layout>
+using Grade_input = std::variant<Grade_array<std::int32_t, Rank, Layout...>,
+                                 Grade_array<std::int64_t, Rank, Layout...>,
+                                 Grade_array<float, Rank, Layout...>,
+                                 Grade_array<double, Rank, Layout...>>;
+
+// Read one vector or one row of a batch without changing the scalar type before decoding its infinities.
+inline std::vector<double> scalar_slice(const auto& values, auto... row) {
+  std::vector<double> result(values.shape(values.ndim() - 1));
+  for (std::size_t i = 0; i < result.size(); ++i) {
+    const auto value = values(row..., i);
+    if constexpr (std::is_integral_v<decltype(value)>)
+      result[i] = detail::convert_grade<double>(value);
+    else
+      result[i] = value;
   }
-  if (array.ndim() != 1) throw nb::type_error("Scalar slices must be one-dimensional.");
-  const auto dtype = array.dtype();
-  const auto scalar = dtype == nb::dtype<std::int32_t>()   ? Grade_scalar::Int32
-                      : dtype == nb::dtype<std::int64_t>() ? Grade_scalar::Int64
-                      : dtype == nb::dtype<float>()        ? Grade_scalar::Float32
-                      : dtype == nb::dtype<double>()
-                          ? Grade_scalar::Float64
-                          : throw nb::type_error("Scalar slices require int32, int64, float32 or float64 values.");
-  return dispatch_input_scalar(scalar, [&]<typename T>() {
-    const auto values = nb::cast<nb::ndarray<const T, nb::ndim<1>>>(buffer).view();
-    std::vector<double> result(array.size());
-    for (std::size_t i = 0; i < result.size(); ++i) {
-      const T value = values(i);
-      if constexpr (std::is_integral_v<T>) {
-        if (value == Gudhi::multi_filtration::detail::MF_T_inf<T>) {
-          result[i] = std::numeric_limits<double>::infinity();
-          continue;
-        }
-        if (value == Gudhi::multi_filtration::detail::MF_T_m_inf<T>) {
-          result[i] = -std::numeric_limits<double>::infinity();
-          continue;
-        }
-        if constexpr (sizeof(T) == sizeof(std::int64_t)) {
-          const auto magnitude =
-              value < 0 ? std::uint64_t(0) - static_cast<std::uint64_t>(value) : static_cast<std::uint64_t>(value);
-          const auto bits = std::bit_width(magnitude);
-          if (bits > 53 && (magnitude & ((std::uint64_t(1) << (bits - 53)) - 1)))
-            throw std::overflow_error("Scalar slice integer cannot be represented exactly by the numerical worker.");
-        }
-      }
-      result[i] = static_cast<double>(value);
-    }
-    return result;
-  });
+  return result;
 }
 
-struct Numeric_grid_input {
-  std::vector<nb::object> buffers;
-  std::vector<Numeric_axis_view> axes;
-};
-
-inline Numeric_grid_input numeric_grid_from_python(nb::handle grid) {
-  require_cpu(grid);
-  Numeric_grid_input result;
-  for (auto axis : nb::borrow<nb::iterable>(grid)) {
-    require_cpu(axis);
-    nb::object buffer = nb::borrow<nb::object>(axis);
-    nb::ndarray<nb::ro> array;
-    if (!nb::try_cast(buffer, array, false)) {
-      buffer = nb::module_::import_("numpy").attr("asarray")(buffer);
-      array = nb::cast<nb::ndarray<nb::ro>>(buffer);
-    }
-    if (array.ndim() != 1) throw nb::type_error("Grid axes must be one-dimensional.");
-    const auto dtype = array.dtype();
-    const auto scalar = dtype == nb::dtype<std::int32_t>()   ? Grade_scalar::Int32
-                        : dtype == nb::dtype<std::int64_t>() ? Grade_scalar::Int64
-                        : dtype == nb::dtype<float>()        ? Grade_scalar::Float32
-                        : dtype == nb::dtype<double>()
-                            ? Grade_scalar::Float64
-                            : throw nb::type_error("Grid axes require int32, int64, float32 or float64 values.");
-    if (array.size() && array.stride(0) != 1) {
-      if (nb::hasattr(buffer, "detach")) buffer = buffer.attr("detach")();
-      buffer = nb::module_::import_("numpy").attr("ascontiguousarray")(buffer);
-      array = nb::cast<nb::ndarray<nb::ro>>(buffer);
-    }
-    result.axes.push_back({scalar, array.data(), array.size()});
-    result.buffers.push_back(std::move(buffer));
+inline std::vector<double> scalar_slice_from_python(nb::object input) {
+  // The stateful API also accepts Python sequences.
+  if (!nb::hasattr(input, "dtype")) {
+    require_cpu(input);
+    input = multipers::nanobind_utils::numpy_module().attr("asarray")(input);
   }
+  Grade_input<1> slice;
+  if (!nb::try_cast(input, slice, false))
+    throw nb::type_error("Scalar slices require a 1D CPU array of int32, int64, float32 or float64 values.");
+  return std::visit([](const auto& array) { return scalar_slice(array.view()); }, slice);
+}
+
+using Grid_input = std::vector<Grade_input<1, nb::c_contig>>;
+
+// The typed arrays own the buffers for the duration of the call, including while the GIL is released.
+inline std::vector<Numeric_axis_view> grid_views(const Grid_input& grid) {
+  std::vector<Numeric_axis_view> result;
+  result.reserve(grid.size());
+  for (const auto& axis : grid)
+    result.push_back(std::visit(
+        []<typename T>(const Grade_array<T, 1, nb::c_contig>& array) {
+          return Numeric_axis_view{detail::grade_scalar<T>(), array.data(), array.size()};
+        },
+        axis));
   return result;
 }
 
@@ -231,6 +203,18 @@ inline Complex restrict_complex_to_grid(Complex complex,
   grades.values = coordinates.data();
   grades.axis_lengths = {};
   return complex.with_grades(grades);
+}
+
+// The grid through which public line projection decodes a squeezed Slicer's grades: one-critical indexed codes, or
+// the physical coordinate codes of a public grid_squeeze(). Ordinary Slicers, implicit DegreeRips grades and other
+// indexed geometries keep the core projection of their stored grades (or its indexed refusal), as do its private
+// callers.
+inline nb::object projection_grid(const Slicer& self) {
+  const auto grades = self.grade_view();
+  const bool decoded = grades.encoding == Grade_encoding::Indexed ? grades.storage == Lifetime_storage::OneCritical
+                                                                   : grades.storage != Lifetime_storage::DegreeRips;
+  if (!decoded) return nb::none();
+  return nb::getattr(nb::find(&self), "_filtration_grid", nb::none());
 }
 
 inline Complex convert_complex(const Complex& source, const Runtime_config& config) {
@@ -635,6 +619,7 @@ inline void bind_slicer(nb::module_& module) {
             nb::find(&self).attr("_filtration_grid") = grid;
           },
           nb::for_setter(nb::arg("grid").none()))
+      .def_prop_ro("_projection_grid", [](const Slicer& self) { return projection_grid(self); })
       .def_prop_rw(
           "_generator_basis",
           [](const Slicer& self) -> nb::object {
@@ -745,37 +730,35 @@ inline void bind_slicer(nb::module_& module) {
           nb::rv_policy::reference_internal)
       .def(
           "coarsen_on_grid_inplace",
-          [](Slicer& self, nb::handle grid, bool coordinate) -> Slicer& {
-            auto values = numeric_grid_from_python(grid);
-            self.coarsen_on_grid(values.axes, coordinate);
+          [](Slicer& self, const Grid_input& grid, bool coordinate) -> Slicer& {
+            self.coarsen_on_grid(grid_views(grid), coordinate);
             return self;
           },
-          "grid"_a,
+          "grid"_a.noconvert(),
           "coordinates"_a,
           nb::rv_policy::reference_internal)
       .def(
           "coarsen_on_grid_copy",
-          [](const Slicer& self, nb::handle grid) {
-            auto values = numeric_grid_from_python(grid);
+          [](const Slicer& self, const Grid_input& grid) {
             Slicer result(self);
-            result.coarsen_on_grid(values.axes, true);
+            result.coarsen_on_grid(grid_views(grid), true);
             return publish(std::move(result), &self);
           },
-          "grid"_a)
+          "grid"_a.noconvert())
       .def(
           "_restrict_to_grid",
-          [](const Slicer& self, nb::handle grid, nb::handle retained_grid) {
-            const auto target = numeric_grid_from_python(grid);
-            const auto retained = numeric_grid_from_python(retained_grid);
+          [](const Slicer& self, const Grid_input& grid, const Grid_input& retained_grid) {
+            const auto target = grid_views(grid);
+            const auto retained = grid_views(retained_grid);
             Slicer result(self);
             {
               nb::gil_scoped_release release;
-              result.replace_complex(restrict_complex_to_grid(self.get_filtered_complex(), target.axes, retained.axes));
+              result.replace_complex(restrict_complex_to_grid(self.get_filtered_complex(), target, retained));
             }
             return publish(std::move(result), &self);
           },
-          "grid"_a,
-          "retained_grid"_a)
+          "grid"_a.noconvert(),
+          "retained_grid"_a.noconvert())
       .def(
           "_grid_squeeze_exact_raw",
           [](Slicer& self, bool inplace) {
@@ -825,20 +808,25 @@ inline void bind_slicer(nb::module_& module) {
              return publish(build_permuted_slicer(self, order), &self);
            })
       .def(
-          "_push_to_line_raw",
-          [](Slicer& self, nb::handle base, nb::object direction) -> Slicer& {
+          "_push_to_line_impl",
+          [](Slicer& self, nb::handle base, nb::object direction, const std::optional<Grid_input>& axes) -> Slicer& {
             const auto points = vector_from_python<double>(base);
             const auto vectors = direction.is_none() ? std::vector<double>{} : vector_from_python<double>(direction);
-            self.push_to(points, vectors);
+            if (axes) {
+              const auto views = grid_views(*axes);
+              project_to_line(self.get_filtered_complex(), views, points, vectors, self.get_slice());
+            } else
+              self.push_to(points, vectors);
             return self;
           },
           "basepoint"_a,
           "direction"_a = nb::none(),
+          "axes"_a.noconvert() = nb::none(),
           nb::rv_policy::reference_internal)
       .def(
           "_set_slice_raw",
-          [](Slicer& self, nb::handle values) -> Slicer& {
-            self.set_slice(scalar_slice_from_python(values));
+          [](Slicer& self, nb::object values) -> Slicer& {
+            self.set_slice(scalar_slice_from_python(std::move(values)));
             return self;
           },
           "values"_a,
@@ -865,12 +853,25 @@ inline void bind_slicer(nb::module_& module) {
           nb::kw_only(),
           "one_filtration"_a = nb::none(),
           nb::rv_policy::reference_internal)
-      .def("get_barcode",
-           [](Slicer& self) {
-             return dispatch_grade_scalar(self.grade_view(), [&]<typename T>() {
-               return barcode_to_python<T>(self.get_flat_barcode<true, T>());
-             });
-           })
+      .def(
+          "_get_barcode_raw",
+          [](Slicer& self, const std::optional<Grid_input>& dtypes) -> nb::tuple {
+            // A squeezed Slicer's line push leaves physical grades of its grid's scalar in the slice: `dtypes` holds
+            // its axes' NumPy dtypes, as zero-length axes.
+            if (dtypes) {
+              const auto axes = grid_views(*dtypes);
+              if (!axes.empty() && std::all_of(axes.begin(), axes.end(), [&](const Numeric_axis_view& axis) {
+                    return axis.scalar == axes.front().scalar;
+                  }))
+                return dispatch_grade_scalar(axes.front().scalar, [&]<typename T>() {
+                  return barcode_to_python<T>(self.get_flat_barcode<true, T>());
+                });
+            }
+            return dispatch_grade_scalar(self.grade_view(), [&]<typename T>() {
+              return barcode_to_python<T>(self.get_flat_barcode<true, T>());
+            });
+          },
+          "dtypes"_a.noconvert() = nb::none())
       .def("get_barcode_idx",
            [](Slicer& self) {
              const auto barcode = self.get_flat_barcode<true, std::int64_t, true>();
@@ -886,20 +887,24 @@ inline void bind_slicer(nb::module_& module) {
            })
       .def(
           "_compute_persistence_on_slices",
-          [](Slicer& self, nb::handle slices, bool ignore) {
-            require_cpu(slices);
+          [](Slicer& self, const Grade_input<2>& slices, bool ignore) {
             std::vector<std::vector<double>> values;
-            for (auto row : nb::borrow<nb::iterable>(slices)) values.push_back(scalar_slice_from_python(row));
-            for (const auto& row : values)
-              if (row.size() != self.get_number_of_cycle_generators())
-                throw std::invalid_argument("Each scalar filtration must have one value per generator.");
+            std::visit(
+                [&](const auto& array) {
+                  const auto batch = array.view();
+                  if (batch.shape(1) != self.get_number_of_cycle_generators())
+                    throw std::invalid_argument("Each scalar filtration must have one value per generator.");
+                  values.reserve(batch.shape(0));
+                  for (std::size_t i = 0; i < batch.shape(0); ++i) values.push_back(scalar_slice(batch, i));
+                },
+                slices);
             return dispatch_grade_scalar(self.grade_view(), [&]<typename T>() {
               auto barcodes = persistence_on_slices<T>(self, values, ignore);
               return multipers::nanobind_utils::tuple_from_size(
                   barcodes.size(), [&](std::size_t i) -> nb::object { return barcode_to_python<T>(barcodes[i]); });
             });
           },
-          "values"_a,
+          "values"_a.noconvert(),
           "ignore_infinite_filtration_values"_a = true)
       .def(
           "_make_filtration_non_decreasing_raw",

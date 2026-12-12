@@ -15,6 +15,7 @@ from multipers.array_api import (
     _looks_like_torch,
     api_from_tensor,
     api_from_tensors,
+    to_numpy,
 )
 import multipers.array_api.numpy as npapi
 from multipers.grids import (
@@ -153,8 +154,7 @@ def _compute_persistence(
             print(
                 f"Computing persistence on custom filtration: shape={np.shape(one_filtration)}"
             )
-        api = api_from_tensor(one_filtration)
-        one_filtration = api.astensor(one_filtration)
+        one_filtration = to_numpy(one_filtration)
         if one_filtration.ndim == 0 or one_filtration.ndim > 2:
             raise ValueError(
                 f"Expected a filtration shape of the form ((num_1_param), num_generators). Got {one_filtration.shape=}"
@@ -163,7 +163,6 @@ def _compute_persistence(
         if one_filtration.ndim == 1:
             one_filtration = one_filtration[None]
             squeeze = True
-        one_filtration = api.asnumpy(one_filtration, dtype=self.dtype, contiguous=True)
         out = self._compute_persistence_on_slices(
             one_filtration,
             ignore_infinite_filtration_values=ignore_infinite_filtration_values,
@@ -230,6 +229,32 @@ def _bp_dir_to_2d(basepoints, directions, api):
             raise ValueError("Provide one direction or one per basepoint.")
 
     return basepoints, directions
+
+
+def _grid_axes(grid, *, dtype_only=False):
+    """Contiguous CPU views for native grid operations, preserving each axis dtype.
+    With `dtype_only`, zero-length axes carry each dtype without moving the grid's payload."""
+    if grid is None:
+        return None
+    axes = []
+    for axis in grid:
+        if not hasattr(axis, "dtype"):
+            axis = _constructor_to_cpu(axis)  # Materialize one-shot iterables.
+        api = api_from_tensor(axis)
+        if dtype_only and api.is_tensor(axis):
+            axis = axis[:0]
+        # ascontiguousarray would promote a scalar to a valid-looking one-element axis.
+        axis = api.asnumpy(axis, contiguous=getattr(axis, "ndim", 1) != 0)
+        axes.append(axis[:0] if dtype_only else axis)
+    return axes
+
+
+def _push_to_line(self, basepoint, direction=None):
+    return self._push_to_line_impl(basepoint, direction, _grid_axes(self._projection_grid))
+
+
+def _get_barcode(self):
+    return self._get_barcode_raw(_grid_axes(self._projection_grid, dtype_only=True))
 
 
 def _current_bc(self, keep_inf=True, full=False, basepoint=None, direction=None):
@@ -301,9 +326,9 @@ def _barcode_coordinates_to_values(
 def _persistence_on_ranked_slices(self, coords, values, api, ignore_infinite):
     slices = coords
     if ignore_infinite:
-        # Keep the original ranks for decoding. The worker needs its own infinity sentinel.
+        # Keep the original ranks for decoding. The sentinel belongs to the input rank dtype.
         slices = np.where(
-            api.asnumpy(values) == np.inf, self._inf_value, api.asnumpy(coords)
+            api.asnumpy(values) == np.inf, api.inf_value(coords), api.asnumpy(coords)
         )
     return self.compute_persistence(
         slices, ignore_infinite_filtration_values=ignore_infinite
@@ -756,15 +781,8 @@ def _grid_squeeze(
                 threshold_max=threshold_max,
             )
         api = api_from_tensor(filtration_grid[0]) if len(filtration_grid) else None
-        c_grid = (
-            []
-            if api is None
-            else [
-                api.asnumpy(g, contiguous=True) for g in filtration_grid
-            ]
-        )
         if inplace or not coordinates:
-            self.coarsen_on_grid_inplace(c_grid, coordinates)
+            self.coarsen_on_grid_inplace(filtration_grid, coordinates)
             if minpres_degree >= 0 and _is_minimal_presentation(self):
                 self._mark_minpres(minpres_degree, is_minres=is_minres)
             else:
@@ -772,7 +790,7 @@ def _grid_squeeze(
             if coordinates:
                 self.filtration_grid = sanitize_grid(filtration_grid, api=api)
             return self
-        out = self.coarsen_on_grid_copy(c_grid)
+        out = self.coarsen_on_grid_copy(filtration_grid)
         if coordinates:
             out.filtration_grid = sanitize_grid(filtration_grid, api=api)
     if minpres_degree >= 0 and _is_minimal_presentation(out):
@@ -1058,7 +1076,7 @@ def _install_python_api():
 
     def with_cpu_grid(native_coarsen):
         def coarsen_on_grid(self, grid, /, *args, **kwargs):
-            grid = _constructor_to_cpu(grid)
+            grid = _grid_axes(grid)
             if len(grid) < self.num_parameters:
                 raise ValueError("Grid has fewer axes than filtration parameters.")
             return native_coarsen(self, grid, *args, **kwargs)
@@ -1088,7 +1106,8 @@ def _install_python_api():
     cls.info = property(_info)
     cls.make_filtration_non_decreasing = cls._make_filtration_non_decreasing_raw
     cls._simplify_filtration = cls._simplify_filtration_raw
-    cls.push_to_line = cls._push_to_line_raw
+    cls.push_to_line = cls._push_to_line_raw = _push_to_line
+    cls.get_barcode = _get_barcode
 
 
 _install_python_api()
