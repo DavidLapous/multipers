@@ -18,6 +18,7 @@ int64 = _np.int64
 float32 = _np.float32
 float64 = _np.float64
 finfo = _np.finfo
+result_type = _np.result_type
 cat = _np.concatenate
 det = _np.linalg.det
 

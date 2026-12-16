@@ -17,6 +17,7 @@ int64 = _jnp.int64
 float32 = _jnp.float32
 float64 = _jnp.float64
 finfo = _jnp.finfo
+result_type = _jnp.result_type
 ones = _jnp.ones
 reshape = _jnp.reshape
 arange = _jnp.arange

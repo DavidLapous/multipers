@@ -1,4 +1,4 @@
-from functools import wraps
+from functools import reduce, wraps
 from typing import Any, cast
 
 import torch as _torch
@@ -66,6 +66,11 @@ def jit(fn=None, **kwargs):
     if fn is None:
         return decorator
     return decorator(fn)
+
+
+def result_type(*arrays_and_dtypes):
+    """Promote strong dtypes; 0-D and N-D arrays are peers, as in the Array API."""
+    return reduce(_torch.promote_types, map(_dtype_like, arrays_and_dtypes))
 
 
 def argsort(x, axis=-1):
