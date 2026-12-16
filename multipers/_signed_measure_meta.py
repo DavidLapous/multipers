@@ -99,8 +99,8 @@ def signed_measure(
         Grid on which the measure is computed, one 1D axis per parameter. If
         ``filtered_complex`` is not squeezed, it is first coarsened onto this
         grid with its ``grid_squeeze`` method; a Slicer moves each grade to its
-        nearest grid value. For an already squeezed Slicer and the rank or Hilbert
-        invariant, a grid that differs from the stored one is a replacement:
+        nearest grid value. For an already squeezed Slicer, a grid that
+        differs from the stored one is a replacement:
         the represented grades (stored indices decoded on the stored grid) are
         restricted to it, as if the module were evaluated at the new grid
         points. If the grid is a list of differentiable tensors (e.g. PyTorch),
@@ -293,7 +293,7 @@ def signed_measure(
             f"Got (grid) {len(grid)} and (filtered complex) {num_parameters}."
         )
 
-    empty_grid = None not in degrees and any(len(axis) == 0 for axis in grid)
+    empty_grid = any(len(axis) == 0 for axis in grid)
     empty_measure = len(filtered_complex) == 0 or empty_grid
 
     if mass_default is None:
@@ -351,7 +351,7 @@ def signed_measure(
         if verbose:
             print("Coarsening complex...", end="", flush=True)
             t0 = time.time()
-        if is_squeezed and slicer_input and invariant != "euler":
+        if is_squeezed and slicer_input:
             filtered_complex_ = filtered_complex._restrict_to_grid(
                 _grid_axes(grid), _grid_axes(retained_grid)
             )
@@ -523,6 +523,14 @@ def signed_measure(
                 print(f"Done. ({time.time() - t0:.3f}s)")
     else:
         raise ValueError("Filtered complex has to be a SimplexTree or a Slicer.")
+
+    if invariant == "euler" and is_slicer(filtered_complex_):
+        [(points, weights)] = sms
+        on_grid = points < np.asarray([len(axis) for axis in grid])
+        if filtered_complex_._grade_encoding == "indexed":
+            on_grid &= points != -2
+        on_grid = on_grid.all(axis=1)
+        sms = [(np.maximum(points[on_grid], 0), weights[on_grid])]
 
     if fix_mass_default:
         # Index i is inside the window exactly when grid[i] < mass_default: drop

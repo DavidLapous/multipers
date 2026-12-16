@@ -98,6 +98,31 @@ def test_integer_grid_keeps_fractional_cutoff(degree, mass_default, corner):
     assert _atoms(coordinate) == _box((1, 1), (2, 2))
 
 
+@pytest.mark.parametrize("face, expected", [(3, 0), (4, 0), (5, 1)])
+def test_indexed_below_grid_vertex_respects_window(face, expected):
+    # Indexed code -1 is -inf: Euler clamps it to index 0 before the cutoff, like Hilbert.
+    s = mp.slicer._from_squeezed_packed(
+        np.array([0, 0], np.uint64),
+        np.array([], np.uint32),
+        np.array([0], np.int32),
+        np.array([[-1, 0]], np.int32),
+        np.array([2, 2], np.uint64),
+    )
+    s.filtration_grid = (np.array([4.0, 5.0]), np.array([0.0, 1.0]))
+    euler, hilbert, coordinate = (
+        _atoms(mp.signed_measure(s, degree=d, mass_default=[face, 2], coordinate_measure=c)[0])
+        for d, c in [(None, False), (0, False), (None, True)]
+    )
+
+    def cumulative(atoms, point):
+        return sum(w for p, w in atoms.items() if all(np.less_equal(p, point)))
+
+    assert euler == hilbert
+    assert coordinate == (_box((0, 0), (1, 2)) if expected else {})
+    assert cumulative(euler, (min(face, 4), 1)) == expected
+    assert cumulative(coordinate, (0, 1)) == expected
+
+
 def test_zero_out_sm_drops_births_outside_window():
     sm = zero_out_sm(np.array([[4, 7], [1, 2]]), np.array([1, 1]), [3, 10.5])
     assert _atoms(sm) == _box((1, 2), (3, 10.5))
