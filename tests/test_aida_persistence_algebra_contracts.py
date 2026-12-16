@@ -58,8 +58,10 @@ def _barcode(slicers, direction):
     [
         (LEX_GENERATORS, [[0.25, 1.0], [1.0, 0.25]]),
         ([LEX_GENERATORS[1], LEX_GENERATORS[0], LEX_GENERATORS[2]], [[1.0, 0.25], [0.25, 1.0]]),
+        # The free generator g2 shares g1's grade: equal neighbouring grades are still sorted.
+        ([LEX_GENERATORS[0], LEX_GENERATORS[1], LEX_GENERATORS[1]], [[0.25, 1.0], [1.0, 0.25]]),
     ],
-    ids=["lex", "colex"],
+    ids=["lex", "colex", "tied-generators"],
 )
 def test_aida_without_sorting_accepts_one_compatible_order(generators, relations):
     source = _presentation(BOUNDARIES, DIMENSIONS, generators + relations, degree=1)
