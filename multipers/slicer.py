@@ -15,13 +15,12 @@ from multipers.array_api import (
     _looks_like_torch,
     api_from_tensor,
     api_from_tensors,
-    to_numpy,
 )
 import multipers.array_api.numpy as npapi
 from multipers.grids import (
+    _astype_axis,
     _grid_normalization_box,
     _normalization_box,
-    _inf_value,
     _normalize_grid,
     compute_grid,
     evaluate_in_grid,
@@ -44,11 +43,10 @@ _filtration_container_type = str
 
 
 def _has_filtration_grid(self) -> bool:
-    return (
-        self.filtration_grid is not None
-        and len(self.filtration_grid) > 0
-        and len(self.filtration_grid[0]) > 0
-    )
+    # Any axis may be empty: its codes are then all reserved infinities. So an attached grid, whatever the length of
+    # its first axis, marks a squeezed Slicer, as for the native projection.
+    grid = self.filtration_grid
+    return grid is not None and len(grid) > 0
 
 
 def _info(self):
@@ -126,7 +124,8 @@ def _get_filtrations(
 
 def _grid_values(codes, grid, indexed=False, *, inf_overflow=True):
     """Grid values of squeezed codes, axis by axis. Codes past their axis (its length, the dtype maximum or +inf)
-    are +inf and negative codes (the dtype minimum or -inf) are -inf; indexed storage reserves -1 and -2 for them."""
+    are +inf and negative codes (the dtype minimum or -inf) are -inf; indexed storage reserves -1 and -2 for them.
+    Infinite codes read no axis value, so an empty axis, whose codes are all infinite, decodes without one."""
     codes = np.asarray(codes).reshape(len(codes), len(grid))  # an empty slicer has no parameters
     sizes = np.asarray([len(g) for g in grid])
     above = codes >= sizes
@@ -134,16 +133,31 @@ def _grid_values(codes, grid, indexed=False, *, inf_overflow=True):
     if indexed:
         above |= codes == -2
         below = codes == -1
-    indices = np.where(above, 0 if inf_overflow else sizes - 1, codes)
-    indices[below] = 0
-    out = evaluate_in_grid(indices.astype(np.int32), grid)
+    if not inf_overflow:
+        # A code past its axis reads the last value. An empty axis has none: its codes stay +inf.
+        last = above & (sizes > 0)
+        codes = np.where(last, sizes - 1, codes)
+        above &= ~last
+    # evaluate_in_grid reads the int32 maximum as +inf without indexing the axis; -inf is written over it.
+    indices = np.where(above | below, np.iinfo(np.int32).max, codes).astype(np.int32)
+    out = evaluate_in_grid(indices, grid)
     api = api_from_tensor(out)
-    inf = _inf_value(out)
-    if inf_overflow:
-        out = api.set_at(out, np.nonzero(above), inf)
     # -inf, or the minimum of an integer grid dtype (its maximum stands for +inf).
-    lower = -inf if api.is_float(out) else api.backend.iinfo(out.dtype).min
+    lower = -api.inf if api.is_float(out) else api.backend.iinfo(out.dtype).min
     return api.set_at(out, np.nonzero(below), lower)
+
+
+def _slice_asnumpy(values):
+    # Plain sequences, including ranges and buffer views, have no array backend.
+    api = api_from_tensor(values) if hasattr(values, "dtype") else npapi
+    return api.asnumpy(values)
+
+
+def _line_dtype(api, *arrays):
+    """Dtype of geometric line times: the backend's result dtype of the line (a missing direction is None) and of the
+    physical grades, its default real for integers."""
+    dtype = api.result_type(*(array for array in arrays if array is not None))
+    return dtype if api.is_float(dtype) else api.dtype_default()
 
 
 def _compute_persistence(
@@ -154,22 +168,29 @@ def _compute_persistence(
             print(
                 f"Computing persistence on custom filtration: shape={np.shape(one_filtration)}"
             )
-        one_filtration = to_numpy(one_filtration)
-        if one_filtration.ndim == 0 or one_filtration.ndim > 2:
-            raise ValueError(
-                f"Expected a filtration shape of the form ((num_1_param), num_generators). Got {one_filtration.shape=}"
-            )
-        squeeze = False
-        if one_filtration.ndim == 1:
-            one_filtration = one_filtration[None]
-            squeeze = True
-        out = self._compute_persistence_on_slices(
-            one_filtration,
-            ignore_infinite_filtration_values=ignore_infinite_filtration_values,
+        return _persistence_on_scalar_slices(
+            self, one_filtration, ignore_infinite_filtration_values
         )
-        return out[0] if squeeze else out
     self.initialize_persistence_computation(ignore_infinite_filtration_values)
     return self.get_barcode()
+
+
+def _persistence_on_scalar_slices(self, slices, ignore_infinite_filtration_values):
+    """Read explicit slices with the same endpoint dtype as the stateful scalar-slice API.
+
+    Floating slices retain their fractional endpoints. Integer slices on floating storage
+    report float64 endpoints with infinities.
+    """
+    slices = _slice_asnumpy(slices)
+    if slices.ndim == 0 or slices.ndim > 2:
+        raise ValueError(
+            f"Expected a filtration shape of the form ((num_1_param), num_generators). Got {slices.shape=}"
+        )
+    out = self._compute_persistence_on_slices(
+        slices[None] if slices.ndim == 1 else slices,
+        ignore_infinite_filtration_values=ignore_infinite_filtration_values,
+    )
+    return out[0] if slices.ndim == 1 else out
 
 
 def _filtration_bounds(self, finite=False):
@@ -231,9 +252,8 @@ def _bp_dir_to_2d(basepoints, directions, api):
     return basepoints, directions
 
 
-def _grid_axes(grid, *, dtype_only=False):
-    """Contiguous CPU views for native grid operations, preserving each axis dtype.
-    With `dtype_only`, zero-length axes carry each dtype without moving the grid's payload."""
+def _grid_axes(grid):
+    """Contiguous CPU views for native grid operations, preserving each axis dtype."""
     if grid is None:
         return None
     axes = []
@@ -241,33 +261,66 @@ def _grid_axes(grid, *, dtype_only=False):
         if not hasattr(axis, "dtype"):
             axis = _constructor_to_cpu(axis)  # Materialize one-shot iterables.
         api = api_from_tensor(axis)
-        if dtype_only and api.is_tensor(axis):
-            axis = axis[:0]
         # ascontiguousarray would promote a scalar to a valid-looking one-element axis.
-        axis = api.asnumpy(axis, contiguous=getattr(axis, "ndim", 1) != 0)
-        axes.append(axis[:0] if dtype_only else axis)
+        axes.append(api.asnumpy(axis, contiguous=getattr(axis, "ndim", 1) != 0))
     return axes
 
 
+def _scalar_name(dtype):
+    """NumPy name of a backend dtype, as the native slice scalars read it: Torch prints its dtypes as torch.<name>."""
+    return str(dtype).removeprefix("torch.")
+
+
+def _line_operand(api, value):
+    """Line vector as an `api.result_type` operand: own arrays as is (JAX weak promotion), foreign ones by dtype."""
+    if api.is_tensor(value):
+        return value
+    if hasattr(value, "dtype"):
+        name = _scalar_name(value.dtype)
+        return np.dtype(name) if api is npapi else getattr(api.backend, name)
+    return api.astensor(value)
+
+
 def _push_to_line(self, basepoint, direction=None):
-    return self._push_to_line_impl(basepoint, direction, _grid_axes(self._projection_grid))
+    grid = self._projection_grid
+    line = (basepoint,) if direction is None else (basepoint, direction)
+    axes = _grid_axes(grid)
+    # Barcodes read line times in the line dtype, promoted in the grid's backend, else NumPy.
+    api, grades = npapi, [self.dtype]
+    if grid is not None:
+        dtype = npapi.result_type(*axes)  # Native projections decode one common axis scalar.
+        try:
+            api = api_from_tensors(*grid)
+        except ValueError:  # Mixed backends: read the native transport dtype.
+            grades = [dtype]
+        else:
+            grades = [g if hasattr(g, "dtype") else api.astensor(a) for g, a in zip(grid, axes)]
+        if any(axis.dtype != dtype for axis in axes):
+            axes = [_astype_axis(npapi, axis, dtype) for axis in axes]
+    line = [_line_operand(api, x) for x in line]
+    scalar = _scalar_name(_line_dtype(api, *line, *grades))
+    return self._push_to_line_impl(basepoint, direction, axes, scalar)
 
 
 def _get_barcode(self):
-    return self._get_barcode_raw(_grid_axes(self._projection_grid, dtype_only=True))
+    scalar = None
+    grid = None if getattr(self, "_slice_scalar", None) is not None else self._projection_grid
+    if grid is not None:
+        # Pass a common axis dtype only; mixed axes read the stored dtype.
+        names = {
+            _scalar_name(axis.dtype if hasattr(axis, "dtype") else np.asarray(_constructor_to_cpu(axis)).dtype)
+            for axis in grid
+        }
+        if len(names) == 1:
+            (scalar,) = names
+    return self._get_barcode_raw(scalar)
 
 
 def _current_bc(self, keep_inf=True, full=False, basepoint=None, direction=None):
-    bcs = tuple(np.asarray(stuff, dtype=self.dtype) for stuff in self.get_barcode())
+    # Keep the barcode's own dtype: a line push on integer grades reads real times.
+    bcs = tuple(np.asarray(stuff) for stuff in self.get_barcode())
     if not keep_inf:
-        inf_value = self._inf_value
-        bcs = tuple(
-            np.asarray(
-                [a for a in stuff if a[1] < inf_value],
-                dtype=np.dtype((self.dtype, 2)),
-            )
-            for stuff in bcs
-        )
+        bcs = tuple(stuff[stuff[:, 1] < npapi.inf_value(stuff)] for stuff in bcs)
     if full:
         bcs = _bc_to_full(bcs, basepoint, direction)
     return bcs
@@ -293,23 +346,25 @@ def _pers_on_line(
 
 
 def _barcode_coordinates_to_values(
-    self, barcode, line_values, line_coordinates, api, keep_inf
+    self, barcode, line_values, line_coordinates, api, keep_inf, dtype=None
 ):
+    # Ranks come from the line values; endpoints read them in `dtype`, by default their own.
     coord_values = api.set_at(
         api.zeros(
-            line_values.shape, dtype=line_values.dtype, device=api.device(line_values)
+            line_values.shape,
+            dtype=line_values.dtype if dtype is None else dtype,
+            device=api.device(line_values),
         ),
         line_coordinates,
         line_values,
     )
-    inf_coord = self._inf_value
     out = []
     for dim_barcode in barcode:
         raw_coords = np.asarray(dim_barcode)
         # Native floating slicers return +inf even for an integer-ranked slice.
         # Map its sentinel before casting; -1 is outside the nonnegative ranks.
         with np.errstate(invalid="raise"):
-            coords = np.where(raw_coords == inf_coord, -1, raw_coords).astype(np.int64)
+            coords = np.where(raw_coords == npapi.inf_value(raw_coords), -1, raw_coords).astype(np.int64)
         current = evaluate_in_grid(
             coords,
             (coord_values, coord_values),
@@ -344,15 +399,22 @@ def _coordinate_persistence_on_lines(
     keep_inf,
     full,
     ignore_infinite_filtration_values,
+    dtype=None,
 ):
     dims = np.asarray(self.get_dimensions(), dtype=np.int32)
-    dim_values = np.arange(dims[0], dims[-1] + 1, dtype=dims.dtype)
-    starts = np.searchsorted(dims, dim_values, side="left")
-    ends = np.searchsorted(dims, dim_values, side="right")
+    if len(dims) == 0:
+        return tuple(() for _ in basepoints)
+    inverse = None
+    if np.any(dims[1:] < dims[:-1]):
+        order = np.argsort(dims, kind="stable")
+        inverse = np.empty_like(order)
+        inverse[order] = np.arange(len(order))
+        dims = dims[order]
+        filtration_points = filtration_points[order]
+    offsets = np.r_[0, np.flatnonzero(dims[1:] != dims[:-1]) + 1, len(dims)]
     fil_blocks = []
     coord_blocks = []
-    next_rank = 0
-    for start, end in zip(starts, ends):
+    for start, end in zip(offsets[:-1], offsets[1:]):
         fil_block, coord_block = _push_pts_to_lines(
             filtration_points[start:end],
             basepoints,
@@ -361,17 +423,18 @@ def _coordinate_persistence_on_lines(
             return_coordinate=True,
         )
         fil_blocks.append(fil_block)
-        coord_blocks.append(coord_block + next_rank)
-        next_rank += end - start
+        coord_blocks.append(coord_block + start)
 
     fil = api.cat(fil_blocks, axis=1)
     coords = api.cat(coord_blocks, axis=1)
+    if inverse is not None:
+        fil, coords = fil[:, inverse], coords[:, inverse]
     coord_barcodes = _persistence_on_ranked_slices(
         self, coords, fil, api, ignore_infinite_filtration_values
     )
     out = tuple(
         _barcode_coordinates_to_values(
-            self, barcode, line_values, line_coordinates, api, keep_inf
+            self, barcode, line_values, line_coordinates, api, keep_inf, dtype
         )
         for barcode, line_values, line_coordinates in zip(coord_barcodes, fil, coords)
     )
@@ -390,9 +453,22 @@ def _coordinate_persistence_on_kcritical_lines(
     keep_inf,
     full,
     ignore_infinite_filtration_values,
+    dtype=None,
 ):
+    present = np.diff(filtration_indptr) != 0
+    if not len(present):
+        return tuple(() for _ in basepoints)
     projected = _push_pts_to_lines(filtration_points, basepoints, directions, api=api)
-    fil = api.segment_min(projected.T, filtration_indptr).T
+    if present.all():
+        fil = api.segment_min(projected.T, filtration_indptr).T
+    else:
+        offsets = np.r_[filtration_indptr[:-1][present], filtration_indptr[-1]]
+        fil = api.zeros(
+            (len(basepoints), len(present)), dtype=projected.dtype, device=api.device(projected)
+        ) + api.inf
+        if present.any():
+            cells = api.astensor(np.flatnonzero(present), device=api.device(projected))
+            fil = api.set_at(fil, (slice(None), cells), api.segment_min(projected.T, offsets).T)
     order = np.argsort(api.asnumpy(fil, contiguous=True), axis=1, kind="stable")
     coords = np.empty_like(order)
     coords[np.arange(order.shape[0])[:, None], order] = np.arange(
@@ -404,7 +480,7 @@ def _coordinate_persistence_on_kcritical_lines(
     )
     out = tuple(
         _barcode_coordinates_to_values(
-            self, barcode, line_values, line_coordinates, api, keep_inf
+            self, barcode, line_values, line_coordinates, api, keep_inf, dtype
         )
         for barcode, line_values, line_coordinates in zip(coord_barcodes, fil, coords)
     )
@@ -428,16 +504,19 @@ def _persistence_on_lines(
         if api is None:
             api = api_from_tensors(basepoints, *self.filtration_grid)
         basepoints, directions = _bp_dir_to_2d(basepoints, directions, api)
-
         if self.is_kcritical:
             filtration_indptr, points = self.get_filtrations(packed=True)
-            if np.any(filtration_indptr[1:] == filtration_indptr[:-1]):
-                raise ValueError("Multicritical generators must have a critical grade.")
-            fil = _grid_values(
-                points,
-                self.filtration_grid,
-                self._grade_encoding == "indexed",
-            )
+        else:
+            points = self.get_filtrations()
+        grades = api.astensor(
+            _grid_values(points, self.filtration_grid, self._grade_encoding == "indexed")
+        )
+        # Line times are read in their line dtype. As push_to_line, NumPy computes them in double; other backends
+        # compute them in that dtype, into which grades are read before any arithmetic.
+        dtype = _line_dtype(api, basepoints, directions, grades)
+        fil = _astype_axis(api, grades, np.float64 if api is npapi else dtype)
+
+        if self.is_kcritical:
             return _coordinate_persistence_on_kcritical_lines(
                 self,
                 fil,
@@ -448,12 +527,8 @@ def _persistence_on_lines(
                 keep_inf,
                 full,
                 ignore_infinite_filtration_values,
+                dtype,
             )
-        fil = _grid_values(
-            self.get_filtrations(),
-            self.filtration_grid,
-            self._grade_encoding == "indexed",
-        )
         return _coordinate_persistence_on_lines(
             self,
             fil,
@@ -463,6 +538,7 @@ def _persistence_on_lines(
             keep_inf,
             full,
             ignore_infinite_filtration_values,
+            dtype,
         )
 
     if npapi.is_float(self.dtype) and not self.is_kcritical:
@@ -476,14 +552,18 @@ def _persistence_on_lines(
                 "Ignored gradient from input. Use a squeezed slicer for autodiff."
             )
 
-        out = self.compute_persistence(
-            _push_pts_to_lines(
-                api.astensor(np.asarray(self.get_filtrations(), dtype=self.dtype)),
-                basepoints,
-                directions,
-                api=api,
-            ),
-            ignore_infinite_filtration_values=ignore_infinite_filtration_values,
+        # As push_to_line, compute the line times in double on the host, from double grades, pair them in double and
+        # export the barcodes in their line dtype.
+        line = api.asnumpy(basepoints), None if directions is None else api.asnumpy(directions)
+        times = _push_pts_to_lines(
+            np.asarray(self.get_filtrations(), dtype=np.float64), *line, api=npapi
+        )
+        dtype = _line_dtype(npapi, *line, self.dtype)
+        out = tuple(
+            tuple(npapi.asnumpy(bars, dtype=dtype) for bars in barcode)
+            for barcode in _persistence_on_scalar_slices(
+                self, times, ignore_infinite_filtration_values
+            )
         )
         if not keep_inf:
             inf_value = self._inf_value
@@ -505,11 +585,6 @@ def _persistence_on_lines(
             "Ignored gradient from input. Use a squeezed slicer for autodiff."
             if _single_input
             else "Ignored gradient from input. Use `persistence_on_line` for autodiff (supports multilines)."
-        )
-
-    if npapi.is_int(self.dtype) and not self.is_squeezed:
-        raise ValueError(
-            "Unsqueeze tensor, or provide a filtration grid. Cannot slice lines with integers."
         )
 
     basepoints = api.asnumpy(basepoints)
@@ -640,13 +715,17 @@ def _bc_to_full(bcs, basepoint, direction=None, *, api=npapi):
             for current, bp, dir_ in zip(bcs, basepoint, directions)
         )
 
-    direction = api.astensor(1 if direction is None else direction, device=api.device(basepoint))
+    if direction is None:
+        # The implicit diagonal, typed as the basepoint, promotes no line time.
+        direction = api.astensor(1, dtype=basepoint.dtype, device=api.device(basepoint))
+    else:
+        direction = api.astensor(direction, device=api.device(basepoint))
     moves = direction != 0
     out = []
     for bc in bcs:
         times = bc[..., None]
         infinite = (times == api.inf) | (times == -api.inf)
-        offsets = api.where(moves & ~infinite, times, 0) * direction
+        offsets = api.where(infinite, 0, times) * direction
         endpoints = offsets + basepoint
         # Restore infinite endpoints after arithmetic so they contribute no gradients.
         out.append(api.where(moves & infinite, api.where(direction < 0, -times, times), endpoints))
@@ -1083,6 +1162,16 @@ def _install_python_api():
 
         return coarsen_on_grid
 
+    def with_scalar_slice(compute, default_ignore):
+        def compute_on_slice(
+            self, ignore_infinite_filtration_values=default_ignore, *, one_filtration=None
+        ):
+            if one_filtration is not None:
+                one_filtration = _slice_asnumpy(one_filtration)
+            return compute(self, ignore_infinite_filtration_values, one_filtration)
+
+        return compute_on_slice
+
     cls = Slicer_type
     cls.__init__ = with_cpu_inputs(cls.__init__)
     cls.coarsen_on_grid_inplace = with_cpu_grid(cls.coarsen_on_grid_inplace)
@@ -1091,6 +1180,12 @@ def _install_python_api():
     cls.__repr__ = _repr
     cls.astype = _astype
     cls.get_filtrations = _get_filtrations
+    cls.initialize_persistence_computation = with_scalar_slice(
+        cls._initialize_persistence_computation, True
+    )
+    cls.update_persistence_computation = with_scalar_slice(
+        cls._update_persistence_computation, False
+    )
     cls.compute_persistence = _compute_persistence
     cls.persistence_on_line = _persistence_on_line
     cls.persistence_on_lines = _persistence_on_lines

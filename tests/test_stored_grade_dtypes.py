@@ -96,6 +96,18 @@ def test_readonly_strided_scalar_slices(name):
         np.testing.assert_array_equal(_rows(batch[i][0]), expected)
 
 
+def test_stateful_scalar_sequences_and_current_slice():
+    s = _slicer(backend="matrix", vineyard=True)
+    first, second = [0, 1, 3], (0, 2, 5)
+    batch = s.compute_persistence([first, second])
+    assert s.initialize_persistence_computation(True, one_filtration=first) is s
+    np.testing.assert_array_equal(_rows(s.get_barcode()[0]), _rows(batch[0][0]))
+    assert s.update_persistence_computation(ignore_infinite_filtration_values=False, one_filtration=second) is s
+    np.testing.assert_array_equal(_rows(s.get_barcode()[0]), _rows(batch[1][0]))
+    s.initialize_persistence_computation(one_filtration=None)
+    np.testing.assert_array_equal(_rows(s.get_barcode()[0]), _rows(batch[1][0]))
+
+
 @pytest.mark.parametrize("dtype", [np.int32, np.int64])
 def test_scalar_slices_decode_infinities_in_the_input_dtype(dtype):
     s = _slicer(np.float64)
@@ -138,10 +150,12 @@ def test_readonly_strided_grid_projects_physical_grades(name):
     axis.flags.writeable = False
     q = _slicer().grid_squeeze([axis, axis])
     q.filtration_grid = (axis, axis)
-    bars = q.push_to_line([0, 0], [1, 1]).compute_persistence()[0]
-    assert bars.dtype == np.dtype(name)
-    inf = np.iinfo(name).max if np.issubdtype(name, np.integer) else np.inf
-    np.testing.assert_array_equal(_rows(bars), np.array([[1, 3], [1, inf]], dtype=name))
+    # Line times are real, in the result dtype of the line and the axes: float64 for integers.
+    line = np.zeros(2, name), np.ones(2, name)
+    dtype = np.dtype(name) if np.issubdtype(name, np.floating) else np.dtype(np.float64)
+    for bars in (q.push_to_line(*line).compute_persistence()[0], q.persistence_on_line(*line)[0]):
+        assert bars.dtype == dtype
+        np.testing.assert_array_equal(_rows(bars), np.array([[1, 3], [1, np.inf]], dtype=dtype))
 
 
 @pytest.mark.parametrize("backend", ["torch", "jax.numpy"])
@@ -149,17 +163,21 @@ def test_cpu_tensor_grid_and_scalar_slices(backend):
     xp = pytest.importorskip(backend)
     if backend == "torch":
         axis = xp.tensor([0.0, 1.0, 3.0], dtype=xp.float64, device="cpu", requires_grad=True)
-        inf = np.inf
     else:
         axis = xp.asarray([0, 1, 3], dtype=xp.int32)
-        inf = np.iinfo(np.int32).max
     s = _slicer()
     q = s.grid_squeeze([axis, axis])
     assert isinstance(q.filtration_grid[0], type(axis))
     if backend == "torch":
         assert q.filtration_grid[0].requires_grad
-    np.testing.assert_array_equal(_rows(s.compute_persistence(axis)[0]), [[0, np.inf], [1, 3]])
-    np.testing.assert_array_equal(_rows(q.push_to_line([0, 0]).compute_persistence()[0]), [[1, 3], [1, inf]])
+    expected = [[0, np.inf], [1, 3]]
+    np.testing.assert_array_equal(_rows(s.compute_persistence(axis)[0]), expected)
+    s.initialize_persistence_computation(one_filtration=axis)
+    np.testing.assert_array_equal(_rows(s.get_barcode()[0]), expected)
+    s.update_persistence_computation(one_filtration=axis + 1)
+    np.testing.assert_array_equal(_rows(s.get_barcode()[0]), _rows(s.compute_persistence(axis + 1)[0]))
+    # Geometric line times are real, even on an integer grid.
+    np.testing.assert_array_equal(_rows(q.push_to_line([0, 0]).compute_persistence()[0]), [[1, 3], [1, np.inf]])
 
 
 @pytest.mark.parametrize("name", ENABLED)

@@ -26,7 +26,8 @@ def test_full_torch_barcode_stays_differentiable(kcritical):
         )
     gradients = torch.autograd.grad(barcodes[0][0][0, 0].sum(), (axis, direction))
     np.testing.assert_array_equal(gradients[0], [0.0, 1.0])
-    np.testing.assert_array_equal(gradients[1], [0.0, 0.0])
+    # The finite birth is at time 1, so its second coordinate varies with direction[1].
+    np.testing.assert_array_equal(gradients[1], [0.0, 1.0])
 
 
 @pytest.mark.parametrize("kcritical", [False, True])
@@ -44,7 +45,7 @@ def test_full_jax_barcode_stays_differentiable(kcritical):
     np.testing.assert_array_equal(full(axis, direction), [[[2.0, 3.0], [np.inf, 3.0]]])
     grads = jax.grad(lambda a, d: full(a, d)[0, 0].sum(), argnums=(0, 1))(axis, direction)
     np.testing.assert_array_equal(grads[0], [0.0, 1.0])
-    np.testing.assert_array_equal(grads[1], [0.0, 0.0])
+    np.testing.assert_array_equal(grads[1], [0.0, 1.0])
 
 
 def test_full_numpy_barcode_preserves_both_infinity_signs():

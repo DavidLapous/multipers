@@ -8,6 +8,7 @@
 #include <span>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
@@ -112,29 +113,106 @@ using Grade_input = std::variant<Grade_array<std::int32_t, Rank, Layout...>,
                                  Grade_array<float, Rank, Layout...>,
                                  Grade_array<double, Rank, Layout...>>;
 
-// Read one vector or one row of a batch without changing the scalar type before decoding its infinities.
-inline std::vector<double> scalar_slice(const auto& values, auto... row) {
-  std::vector<double> result(values.shape(values.ndim() - 1));
-  for (std::size_t i = 0; i < result.size(); ++i) {
-    const auto value = values(row..., i);
-    if constexpr (std::is_integral_v<decltype(value)>)
-      result[i] = detail::convert_grade<double>(value);
-    else
-      result[i] = value;
-  }
-  return result;
+// One arrival of a scalar slice, decoding the integer infinities of its own scalar type. It cannot throw: the integer
+// conversion only maps the sentinels and checks a range that every int64 fits.
+template <typename T>
+double slice_arrival(T value) {
+  if constexpr (std::is_integral_v<T>)
+    return detail::convert_grade<double>(value);
+  else
+    return value;
 }
 
-inline std::vector<double> scalar_slice_from_python(nb::object input) {
-  // The stateful API also accepts Python sequences.
-  if (!nb::hasattr(input, "dtype")) {
-    require_cpu(input);
-    input = multipers::nanobind_utils::numpy_module().attr("asarray")(input);
+// Read one vector or one row of a batch without changing the scalar type before decoding its infinities.
+inline void decode_scalar_slice(std::vector<double>& slice, const auto& values, auto... row) {
+  for (std::size_t i = 0; i < slice.size(); ++i) slice[i] = slice_arrival(values(row..., i));
+}
+
+template <typename Array>
+constexpr Grade_scalar input_scalar(const Array&) {
+  return detail::grade_scalar<std::remove_const_t<typename Array::Scalar>>();
+}
+
+template <typename Array>
+Grade_scalar explicit_barcode_scalar(const Slicer& self, const Array& array) {
+  if constexpr (std::is_integral_v<std::remove_const_t<typename Array::Scalar>>) {
+    const auto stored = self.grade_view().scalar;
+    if (stored == Grade_scalar::Float32 || stored == Grade_scalar::Float64) return Grade_scalar::Float64;
   }
-  Grade_input<1> slice;
-  if (!nb::try_cast(input, slice, false))
-    throw nb::type_error("Scalar slices require a 1D CPU array of int32, int64, float32 or float64 values.");
-  return std::visit([](const auto& array) { return scalar_slice(array.view()); }, slice);
+  return input_scalar(array);
+}
+
+// Barcodes read a slice in the scalar it arrived in, which need not be a stored dtype of this build.
+template <typename Function>
+decltype(auto) dispatch_slice_scalar(Grade_scalar scalar, Function&& function) {
+  switch (scalar) {
+    case Grade_scalar::Int32:
+      return function.template operator()<std::int32_t>();
+    case Grade_scalar::Int64:
+      return function.template operator()<std::int64_t>();
+    case Grade_scalar::Float32:
+      return function.template operator()<float>();
+    case Grade_scalar::Float64:
+      break;
+  }
+  return function.template operator()<double>();
+}
+
+// Provenance of the current slice: the scalar in which barcodes read it, kept as `_slice_scalar` with the Python-side
+// metadata. Explicit slices preserve fractional values and the appropriate infinity convention. A line push computes
+// its geometric times in double and is read in the real result dtype of its line and grades.
+// Copies, astype and pickles carry the scalar with the slice. A slice without provenance uses the grid or stored scalar.
+inline std::optional<Grade_scalar> parse_slice_scalar(nb::handle value) {
+  if (value.is_none()) return std::nullopt;
+  int scalar;
+  if (!nb::try_cast(value, scalar, false) || scalar < static_cast<int>(Grade_scalar::Int32) ||
+      scalar > static_cast<int>(Grade_scalar::Float64))
+    throw std::runtime_error("Invalid slice scalar.");
+  return static_cast<Grade_scalar>(scalar);
+}
+
+inline std::optional<Grade_scalar> slice_scalar(const Slicer& self) {
+  return parse_slice_scalar(nb::getattr(nb::find(&self), "_slice_scalar", nb::none()));
+}
+
+inline void set_slice_scalar(const Slicer& self, std::optional<Grade_scalar> scalar) {
+  nb::find(&self).attr("_slice_scalar") =
+      scalar ? nb::object(nb::int_(static_cast<int>(*scalar))) : nb::none();
+}
+
+inline void copy_slice_scalar(nb::handle source, nb::handle target) {
+  target.attr("_slice_scalar") = nb::getattr(source, "_slice_scalar", nb::none());
+}
+
+// A slice scalar by its NumPy dtype name, from the Python wrappers; any of the four, stored in this build or not.
+inline Grade_scalar slice_scalar_named(std::string_view name) {
+  if (name == "int32") return Grade_scalar::Int32;
+  if (name == "int64") return Grade_scalar::Int64;
+  if (name == "float32") return Grade_scalar::Float32;
+  if (name == "float64") return Grade_scalar::Float64;
+  throw nb::type_error("Slice scalars are int32, int64, float32 or float64.");
+}
+
+// The scalar of a reset slice without a homogeneous decoding grid: the stored one, int32 for indexed codes.
+inline Grade_scalar line_slice_scalar(const Slicer& self) {
+  const auto grades = self.grade_view();
+  return grades.encoding == Grade_encoding::Indexed ? Grade_scalar::Int32 : grades.scalar;
+}
+
+template <auto Compute>
+Slicer& persistence_on_slice(Slicer& self, bool ignore, const std::optional<Grade_input<1>>& values) {
+  if (values)
+    std::visit(
+        [&](const auto& array) {
+          auto& slice = self.get_slice();
+          if (array.shape(0) != slice.size())
+            throw std::invalid_argument("Slice size must equal the stored cell count.");
+          decode_scalar_slice(slice, array.view());
+          set_slice_scalar(self, explicit_barcode_scalar(self, array));
+        },
+        *values);
+  (self.*Compute)(ignore);
+  return self;
 }
 
 using Grid_input = std::vector<Grade_input<1, nb::c_contig>>;
@@ -145,8 +223,8 @@ inline std::vector<Numeric_axis_view> grid_views(const Grid_input& grid) {
   result.reserve(grid.size());
   for (const auto& axis : grid)
     result.push_back(std::visit(
-        []<typename T>(const Grade_array<T, 1, nb::c_contig>& array) {
-          return Numeric_axis_view{detail::grade_scalar<T>(), array.data(), array.size()};
+        [](const auto& array) {
+          return Numeric_axis_view{input_scalar(array), array.data(), array.size()};
         },
         axis));
   return result;
@@ -549,11 +627,15 @@ inline void bind_slicer(nb::module_& module) {
             auto object = nb::find(self);
             // Native property setters need a constructed instance, including on exception cleanup.
             nb::inst_mark_ready(object);
-            if (!source.is_none() && nb::isinstance<Slicer>(source))
-              self->set_slice(nb::cast<const Slicer&>(source).get_slice());
+            const bool slicer_source = !source.is_none() && nb::isinstance<Slicer>(source);
+            if (slicer_source) self->set_slice(nb::cast<const Slicer&>(source).get_slice());
             initialize_metadata(object, config);
             if (!source.is_none()) copy_metadata(source, object);
             object.attr("_filtration_container") = config.container;
+            if (slicer_source)
+              copy_slice_scalar(source, object);
+            else
+              set_slice_scalar(*self, std::nullopt);
           })
       .def("__len__", &Slicer::get_number_of_cycle_generators)
       .def("__eq__",
@@ -719,12 +801,18 @@ inline void bind_slicer(nb::module_& module) {
           "raw"_a = false)
       .def("get_filtrations_values",
            [](const Slicer& self) -> nb::object { return all_filtrations(self, true, false)[1]; })
-      .def("copy", [](const Slicer& self) { return publish(Slicer(self), &self); })
+      .def("copy",
+           [](const Slicer& self) {
+             auto out = publish(Slicer(self), &self);
+             copy_slice_scalar(nb::find(&self), out);
+             return out;
+           })
       .def(
           "prune_above_dimension",
           [](Slicer& self, int degree) -> Slicer& {
             require_no_basis(self, "prune_above_dimension");
             self.prune_above_dimension(degree);
+            set_slice_scalar(self, std::nullopt);
             return self;
           },
           nb::rv_policy::reference_internal)
@@ -732,6 +820,7 @@ inline void bind_slicer(nb::module_& module) {
           "coarsen_on_grid_inplace",
           [](Slicer& self, const Grid_input& grid, bool coordinate) -> Slicer& {
             self.coarsen_on_grid(grid_views(grid), coordinate);
+            set_slice_scalar(self, std::nullopt);
             return self;
           },
           "grid"_a.noconvert(),
@@ -778,6 +867,7 @@ inline void bind_slicer(nb::module_& module) {
             nb::object out;
             if (inplace) {
               self.replace_complex(std::move(squeezed.first));
+              set_slice_scalar(self, std::nullopt);
               out = nb::find(&self);
             } else {
               Slicer result(self);
@@ -809,69 +899,54 @@ inline void bind_slicer(nb::module_& module) {
            })
       .def(
           "_push_to_line_impl",
-          [](Slicer& self, nb::handle base, nb::object direction, const std::optional<Grid_input>& axes) -> Slicer& {
+          [](Slicer& self,
+             nb::handle base,
+             nb::object direction,
+             const std::optional<Grid_input>& axes,
+             const std::string& scalar) -> Slicer& {
+            // Parse first: an invalid name must leave the current slice untouched.
+            const auto parsed_scalar = slice_scalar_named(scalar);
             const auto points = vector_from_python<double>(base);
             const auto vectors = direction.is_none() ? std::vector<double>{} : vector_from_python<double>(direction);
             if (axes) {
+              // The Python wrapper promotes the axes to their common scalar.
               const auto views = grid_views(*axes);
               project_to_line(self.get_filtered_complex(), views, points, vectors, self.get_slice());
-            } else
+            } else {
               self.push_to(points, vectors);
+            }
+            // Both projections compute geometric times in double, whatever the grade or axis scalar. Barcodes read
+            // them in `scalar`: the name of the line's real result dtype.
+            set_slice_scalar(self, parsed_scalar);
             return self;
           },
           "basepoint"_a,
-          "direction"_a = nb::none(),
-          "axes"_a.noconvert() = nb::none(),
+          "direction"_a.none(),
+          "axes"_a.noconvert().none(),
+          "scalar"_a,
           nb::rv_policy::reference_internal)
-      .def(
-          "_set_slice_raw",
-          [](Slicer& self, nb::object values) -> Slicer& {
-            self.set_slice(scalar_slice_from_python(std::move(values)));
-            return self;
-          },
-          "values"_a,
-          nb::rv_policy::reference_internal)
-      .def(
-          "initialize_persistence_computation",
-          [](Slicer& self, bool ignore, nb::object values) -> Slicer& {
-            if (!values.is_none()) self.set_slice(scalar_slice_from_python(values));
-            self.initialize_persistence_computation(ignore);
-            return self;
-          },
-          "ignore_infinite_filtration_values"_a = true,
-          nb::kw_only(),
-          "one_filtration"_a = nb::none(),
-          nb::rv_policy::reference_internal)
-      .def(
-          "update_persistence_computation",
-          [](Slicer& self, bool ignore, nb::object values) -> Slicer& {
-            if (!values.is_none()) self.set_slice(scalar_slice_from_python(values));
-            self.update_persistence_computation(ignore);
-            return self;
-          },
-          "ignore_infinite_filtration_values"_a = false,
-          nb::kw_only(),
-          "one_filtration"_a = nb::none(),
-          nb::rv_policy::reference_internal)
+      .def("_initialize_persistence_computation",
+           &persistence_on_slice<&Slicer::initialize_persistence_computation>,
+           "ignore"_a,
+           "values"_a.noconvert().none(),
+           nb::rv_policy::reference_internal)
+      .def("_update_persistence_computation",
+           &persistence_on_slice<&Slicer::update_persistence_computation>,
+           "ignore"_a,
+           "values"_a.noconvert().none(),
+           nb::rv_policy::reference_internal)
       .def(
           "_get_barcode_raw",
-          [](Slicer& self, const std::optional<Grid_input>& dtypes) -> nb::tuple {
-            // A squeezed Slicer's line push leaves physical grades of its grid's scalar in the slice: `dtypes` holds
-            // its axes' NumPy dtypes, as zero-length axes.
-            if (dtypes) {
-              const auto axes = grid_views(*dtypes);
-              if (!axes.empty() && std::all_of(axes.begin(), axes.end(), [&](const Numeric_axis_view& axis) {
-                    return axis.scalar == axes.front().scalar;
-                  }))
-                return dispatch_grade_scalar(axes.front().scalar, [&]<typename T>() {
-                  return barcode_to_python<T>(self.get_flat_barcode<true, T>());
-                });
-            }
-            return dispatch_grade_scalar(self.grade_view(), [&]<typename T>() {
+          [](Slicer& self, const std::optional<std::string>& grid_scalar) -> nb::tuple {
+            // The slice's recorded scalar; for a reset slice, that of its grid or storage: `grid_scalar` names the
+            // common NumPy dtype of the squeezed Slicer's projection-grid axes, None for mixed axes or no grid.
+            auto scalar = slice_scalar(self);
+            if (!scalar) scalar = grid_scalar ? slice_scalar_named(*grid_scalar) : line_slice_scalar(self);
+            return dispatch_slice_scalar(*scalar, [&]<typename T>() {
               return barcode_to_python<T>(self.get_flat_barcode<true, T>());
             });
           },
-          "dtypes"_a.noconvert() = nb::none())
+          "grid_scalar"_a.none() = nb::none())
       .def("get_barcode_idx",
            [](Slicer& self) {
              const auto barcode = self.get_flat_barcode<true, std::int64_t, true>();
@@ -887,22 +962,28 @@ inline void bind_slicer(nb::module_& module) {
            })
       .def(
           "_compute_persistence_on_slices",
-          [](Slicer& self, const Grade_input<2>& slices, bool ignore) {
-            std::vector<std::vector<double>> values;
-            std::visit(
-                [&](const auto& array) {
+          [](Slicer& self, const Grade_input<2>& slices, bool ignore) -> nb::tuple {
+            return std::visit(
+                [&](const auto& array) -> nb::tuple {
                   const auto batch = array.view();
                   if (batch.shape(1) != self.get_number_of_cycle_generators())
                     throw std::invalid_argument("Each scalar filtration must have one value per generator.");
-                  values.reserve(batch.shape(0));
-                  for (std::size_t i = 0; i < batch.shape(0); ++i) values.push_back(scalar_slice(batch, i));
+                  const auto scalar = explicit_barcode_scalar(self, array);
+                  // Every worker has the source cell count validated above. Decode into its existing slice.
+                  auto decode = [&](auto& worker, std::size_t row) {
+                    decode_scalar_slice(worker.get_slice(), batch, row);
+                    // Only serial and vineyard batches write the Slicer's own worker.
+                    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(worker)>, Slicer>)
+                      if (row == 0) set_slice_scalar(self, scalar);
+                  };
+                  return dispatch_slice_scalar(scalar, [&]<typename T>() {
+                    auto barcodes = detail::_persistence_on_slices<false, T>(self, decode, batch.shape(0), ignore);
+                    return multipers::nanobind_utils::tuple_from_size(
+                        barcodes.size(),
+                        [&](std::size_t i) -> nb::object { return barcode_to_python<T>(barcodes[i]); });
+                  });
                 },
                 slices);
-            return dispatch_grade_scalar(self.grade_view(), [&]<typename T>() {
-              auto barcodes = persistence_on_slices<T>(self, values, ignore);
-              return multipers::nanobind_utils::tuple_from_size(
-                  barcodes.size(), [&](std::size_t i) -> nb::object { return barcode_to_python<T>(barcodes[i]); });
-            });
           },
           "values"_a.noconvert(),
           "ignore_infinite_filtration_values"_a = true)
@@ -910,6 +991,7 @@ inline void bind_slicer(nb::module_& module) {
           "_make_filtration_non_decreasing_raw",
           [](Slicer& self) -> Slicer& {
             self.make_filtration_non_decreasing();
+            set_slice_scalar(self, std::nullopt);
             return self;
           },
           nb::rv_policy::reference_internal)
@@ -926,6 +1008,7 @@ inline void bind_slicer(nb::module_& module) {
               return convert_complex(out, instance_config(self));
             });
             self.replace_complex(std::move(replacement));
+            set_slice_scalar(self, std::nullopt);
             return self;
           },
           nb::rv_policy::reference_internal)
@@ -939,6 +1022,7 @@ inline void bind_slicer(nb::module_& module) {
               if (rows.size() != 2) throw nb::value_error("Normalization box must have two rows.");
               self.normalize_filtration_values(Box<double>(rows[0], rows[1]));
             }
+            set_slice_scalar(self, std::nullopt);
             return self;
           },
           "box"_a = nb::none(),
@@ -956,6 +1040,7 @@ inline void bind_slicer(nb::module_& module) {
             for (const auto& axis : compact.coordinates)
               coordinates.push_back({Grade_scalar::Int64, axis.data(), axis.size()});
             self.coarsen_on_grid(coordinates, true);
+            set_slice_scalar(self, std::nullopt);
             object.attr("filtration_grid") = compact.filtrationGrid;
             return self;
           },
@@ -1000,6 +1085,8 @@ inline void bind_slicer(nb::module_& module) {
                                       "_is_minres",
                                       "_generator_basis"})
                metadata[name] = object.attr(name);
+             // The serialized state holds the slice: keep the scalar it is read in.
+             metadata["_slice_scalar"] = nb::getattr(object, "_slice_scalar", nb::none());
              const auto bytes = get_serialization_size_of(self);
              auto buffer = std::make_unique<char[]>(bytes);
              if (serialize_value_to_char_buffer(self, buffer.get()) != buffer.get() + bytes)
@@ -1031,8 +1118,9 @@ inline void bind_slicer(nb::module_& module) {
         for (auto item : metadata) {
           const auto name = nb::cast<std::string>(item.first);
           if (name != "filtration_grid" && name != "_filtration_container" && name != "_pres_degree" &&
-              name != "_is_minpres" && name != "_is_minres" && name != "_generator_basis")
+              name != "_is_minpres" && name != "_is_minres" && name != "_generator_basis" && name != "_slice_scalar")
             throw std::runtime_error("Invalid serialized slicer metadata.");
+          if (name == "_slice_scalar") (void)parse_slice_scalar(item.second);
           if (name == "_filtration_container" && nb::cast<std::string>(item.second) != config.container)
             throw std::runtime_error("Serialized slicer container metadata disagrees with its configuration.");
         }
@@ -1040,6 +1128,8 @@ inline void bind_slicer(nb::module_& module) {
         auto object = nb::find(self);
         nb::inst_mark_ready(object);
         initialize_metadata(object, config);
+        // States from before the slice provenance read their slice as a reset one.
+        set_slice_scalar(*self, std::nullopt);
         for (auto item : metadata) object.attr(nb::cast<std::string>(item.first).c_str()) = item.second;
       });
   multipers::slicer_bindings::bind_query_extras(cls);

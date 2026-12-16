@@ -575,6 +575,28 @@ def _inf_value(array):
     return api.inf_value(array)
 
 
+def _astype_axis(api, axis, dtype):
+    """Cast grid values to `dtype`, keeping signed infinities: the extremes of an integer dtype stand for them.
+    Values already of `dtype` are returned as is."""
+    if axis.dtype == dtype:
+        return axis
+    if api.is_int(axis):
+        limits = api.backend.iinfo(axis.dtype)
+        top, bottom = (
+            (api.inf, -api.inf)
+            if api.is_float(dtype)
+            else (api.backend.iinfo(dtype).max, api.backend.iinfo(dtype).min)
+        )
+        out = api.astype(axis, dtype)
+        return api.where(axis == limits.max, top, api.where(axis == limits.min, bottom, out))
+    if api.is_int(dtype):
+        limits = api.backend.iinfo(dtype)
+        top, bottom = axis == api.inf, axis == -api.inf
+        out = api.astype(api.where(top | bottom, 0, axis), dtype)
+        return api.where(top, limits.max, api.where(bottom, limits.min, out))
+    return api.astype(axis, dtype)
+
+
 def evaluate_in_grid(
     pts,
     grid,
@@ -591,29 +613,39 @@ def evaluate_in_grid(
     """
     if pts.ndim != 2:
         raise ValueError(f"`pts` must have ndim == 2. Got {pts.ndim}.")
-    first_filtration = grid[0]
-    dtype = first_filtration.dtype
     if api is None:
         api = api_from_tensors(*grid)
+    # The output scalar is the common one of the axes. Integer extremes are signed infinities: they are decoded
+    # whenever a value changes scalar, and only gathered values are cast.
+    dtype = api.result_type(*grid)
+    device = api.device(grid[0])
     if mass_default is not None:
+        # A mass value extends its axis. Both are decoded into the output scalar first, so appending promotes no
+        # sentinel. The value is decoded on its own device, then moved.
         grid = tuple(
-            api.cat([g, api.astensor(m)[None]]) for g, m in zip(grid, mass_default)
+            api.cat([
+                _astype_axis(api, g, dtype),
+                api.astensor(_astype_axis(api, api.astensor(m).reshape(1), dtype), device=device),
+            ])
+            for g, m in zip(grid, mass_default)
         )
 
-    def empty_like(x):
-        return api.empty(x.shape, dtype=dtype, device=api.device(first_filtration))
-
-    coords = empty_like(pts)
-    dim = coords.shape[1]
-    pts_inf = _inf_value(pts) if input_inf_value is None else input_inf_value
-    coords_inf = _inf_value(coords) if output_inf_value is None else output_inf_value
-    idx = np.argwhere(pts == pts_inf)
-    inf_idx = (idx[:, 0], idx[:, 1])
-    pts = api_from_tensor(pts).set_at(pts, inf_idx, 0)
-    for i in range(dim):
-        coords = api.set_at(coords, (slice(None), i), grid[i][pts[:, i]])
-    coords = api.set_at(coords, inf_idx, coords_inf)
-    return coords
+    if 0 in pts.shape:
+        return api.empty(pts.shape, dtype=dtype, device=device)
+    pts_api = api_from_tensor(pts)
+    pts_inf = pts_api.inf_value(pts) if input_inf_value is None else input_inf_value
+    coords_inf = api.inf_value(dtype) if output_inf_value is None else output_inf_value
+    infinite = pts == pts_inf
+    indices = api.astensor(pts_api.where(infinite, 0, pts), device=device)
+    columns = []
+    for i, axis in enumerate(grid):
+        if axis.shape[0] == 0 and not pts_api.any(~infinite[:, i]):
+            # An empty axis has no value: its infinite points read none of it.
+            columns.append(api.zeros(indices.shape[:1], dtype=dtype, device=device))
+        else:
+            columns.append(_astype_axis(api, axis[indices[:, i]], dtype))
+    coords = api.where(api.astensor(infinite, device=device), coords_inf, api.stack(columns, axis=1))
+    return _astype_axis(api, coords, dtype)
 
 
 _push_pts_to_lines_jit = {}
@@ -627,29 +659,28 @@ def _get_push_pts_to_lines_kernel(api, with_directions):
     if with_directions:
 
         def kernel(pts, basepoints, directions):
-            delta = pts[None, :, :] - basepoints[:, None, :]
+            finite = api.isfinite(pts)
+            delta = api.where(finite, pts, 0)[None, :, :] - basepoints[:, None, :]
             positive_idx = directions > 0
-            safe_directions = api.where(positive_idx, directions, directions * 0 + 1)
-            positive_terms = api.where(
-                positive_idx[:, None, :],
-                delta / safe_directions[:, None, :],
-                -np.inf,
-            )
-            zero_terms = api.where(
-                (directions == 0)[:, None, :],
-                api.where(delta <= 0, -np.inf, np.inf),
-                -np.inf,
-            )
+            safe_directions = api.where(positive_idx, directions, 1)
+            terms = api.where(finite, delta / safe_directions[:, None, :], pts)
+            within = api.where(finite, delta <= 0, pts < 0)
+            zero_terms = api.where(within, -np.inf, np.inf)
             return api.maxvalues(
-                api.where(zero_terms > positive_terms, zero_terms, positive_terms),
+                api.where(
+                    positive_idx[:, None, :],
+                    terms,
+                    api.where((directions == 0)[:, None, :], zero_terms, -np.inf),
+                ),
                 axis=2,
             )
 
     else:
 
         def kernel(pts, basepoints):
-            delta = pts[None, :, :] - basepoints[:, None, :]
-            return api.maxvalues(delta, axis=2)
+            finite = api.isfinite(pts)
+            delta = api.where(finite, pts, 0)[None, :, :] - basepoints[:, None, :]
+            return api.maxvalues(api.where(finite, delta, pts), axis=2)
 
     kernel = api.jit(kernel)
     _push_pts_to_lines_jit[key] = kernel
@@ -676,31 +707,25 @@ def sm_in_grid(pts, weights, grid, mass_default=None):
     if len(grid) == 0:
         raise ValueError(f"Empty grid given. Got {grid=}")
     num_parameters = pts.shape[1]
-    if mass_default is None:
-        api = api_from_tensors(*grid)
-    else:
-        api = api_from_tensors(*grid, mass_default)
+    # The grid alone selects the backend: evaluate_in_grid moves mass values to it.
+    api = api_from_tensors(*grid)
+    grid = [api.astensor(g) for g in grid]
 
     _grid = list(grid)
-    _mass_default = None if mass_default is None else api.astensor(mass_default)
+    _mass_default = None if mass_default is None else list(mass_default)
     while len(_grid) < num_parameters:
+        # Rank deaths past an axis read its infinity, typed and placed as the axis so that it stays a sentinel.
         _grid += [
-            api.cat(
-                [
-                    gt := api.astensor(g),
-                    api.astensor(_inf_value(api.asnumpy(gt))).reshape(1),
-                ]
-            )
-            for g in grid
+            api.cat([gt, api.astensor(api.inf_value(gt), dtype=gt.dtype, device=api.device(gt)).reshape(1)])
+            for gt in grid
         ]
         if mass_default is not None:
-            _mass_default = api.cat([_mass_default, mass_default])
-    grid = tuple(_grid)
-    mass_default = (
-        None if _mass_default is None else api.to_device(_mass_default, api.device(pts))
-    )
+            _mass_default += list(mass_default)
 
-    coords = evaluate_in_grid(np.asarray(pts, dtype=int), grid, mass_default)
+    if not api_from_tensor(pts).is_int(pts):
+        pts = np.asarray(pts, dtype=int)
+    # Integer coordinates keep their dtype, so that its maximum still reads +inf.
+    coords = evaluate_in_grid(pts, tuple(_grid), _mass_default, api=api)
     return (coords, weights)
 
 
