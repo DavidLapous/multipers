@@ -5,7 +5,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from multipers.array_api import api_from_tensor, api_from_tensors
+from multipers.array_api import api_from_tensor, api_from_tensors, inf_bounds
+from multipers.grids import _astype_axis
 
 _X64_ONLY = {"int64", "uint64", "float64", "complex128"}
 
@@ -188,3 +189,27 @@ def test_jax_result_type_under_jit_and_grad():
     assert out.dtype == jnp.float32
     assert grad.dtype == jnp.float16
     np.testing.assert_allclose(np.asarray(grad), np.ones(3))
+
+
+INF_BOUNDS = {
+    "int32": (-(2**31), 2**31 - 1),
+    "int64": (-(2**63), 2**63 - 1),
+    "float32": (-np.inf, np.inf),
+    "float64": (-np.inf, np.inf),
+}
+
+
+@pytest.mark.parametrize("name", list(INF_BOUNDS))
+def test_inf_bounds_and_astype_axis_keep_signed_infinities(backend, name):
+    """Integer extrema stand for -inf/+inf, as GUDHI's MF_T_m_inf/MF_T_inf; casts keep their signs."""
+    _require(backend, name)
+    dtype = backend.dtype(name)
+    api = api_from_tensor(backend.array(dtype))
+    lo, hi = INF_BOUNDS[name]
+
+    assert tuple(inf_bounds(api, dtype)) == (lo, hi)
+
+    other = "float32" if name.startswith("int") else "int32"
+    out = _astype_axis(api, api.astensor([lo, 0, hi], dtype=dtype), backend.dtype(other))
+    other_lo, other_hi = INF_BOUNDS[other]
+    assert api.asnumpy(out).tolist() == [other_lo, 0, other_hi]

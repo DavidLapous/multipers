@@ -3,7 +3,7 @@ from typing import Iterable, Literal, Optional
 import numpy as np
 
 import multipers.logs as _mp_logs
-from multipers.array_api import api_from_tensor, api_from_tensors
+from multipers.array_api import api_from_tensor, api_from_tensors, inf_bounds
 from multipers.array_api import numpy as npapi
 
 from . import _grid_helper_nanobind as _mg_nb
@@ -581,19 +581,15 @@ def _astype_axis(api, axis, dtype):
     if axis.dtype == dtype:
         return axis
     if api.is_int(axis):
-        limits = api.backend.iinfo(axis.dtype)
-        top, bottom = (
-            (api.inf, -api.inf)
-            if api.is_float(dtype)
-            else (api.backend.iinfo(dtype).max, api.backend.iinfo(dtype).min)
-        )
+        source_min, source_max = inf_bounds(api, axis.dtype)
+        bottom, top = inf_bounds(api, dtype)
         out = api.astype(axis, dtype)
-        return api.where(axis == limits.max, top, api.where(axis == limits.min, bottom, out))
+        return api.where(axis == source_max, top, api.where(axis == source_min, bottom, out))
     if api.is_int(dtype):
-        limits = api.backend.iinfo(dtype)
+        target_min, target_max = inf_bounds(api, dtype)
         top, bottom = axis == api.inf, axis == -api.inf
         out = api.astype(api.where(top | bottom, 0, axis), dtype)
-        return api.where(top, limits.max, api.where(bottom, limits.min, out))
+        return api.where(top, target_max, api.where(bottom, target_min, out))
     return api.astype(axis, dtype)
 
 

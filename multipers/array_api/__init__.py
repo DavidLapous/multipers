@@ -166,6 +166,17 @@ def promote_floating(x, api):
     return api.astype(x, api.float32) if info.bits < 32 else x
 
 
+def inf_bounds(api, dtype):
+    """``(-inf, +inf)`` of ``dtype`` on ``api``: the integer minimum and maximum, or the floating infinities.
+
+    A Multipers extension mirroring GUDHI's ``MF_T_m_inf<T>`` / ``MF_T_inf<T>``, which encode the infinities of
+    an integer filtration type by its extrema; it is not an upstream Python Array API convention."""
+    if api.is_int(dtype):
+        info = api.backend.iinfo(dtype)
+        return info.min, info.max
+    return -api.inf, api.inf
+
+
 def to_numpy(x, dtype=None, contiguous=False):
     api = api_from_tensor(x)
     return api.asnumpy(x, dtype=dtype, contiguous=contiguous)

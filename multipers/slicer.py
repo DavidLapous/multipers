@@ -15,6 +15,7 @@ from multipers.array_api import (
     _looks_like_torch,
     api_from_tensor,
     api_from_tensors,
+    inf_bounds,
 )
 import multipers.array_api.numpy as npapi
 from multipers.grids import (
@@ -194,14 +195,22 @@ def _persistence_on_scalar_slices(self, slices, ignore_infinite_filtration_value
 
 
 def _filtration_bounds(self, finite=False):
+    """Per-axis ``[lower, upper]`` of the stored grades, in the Slicer dtype (storage coordinates when squeezed).
+    ``finite=True`` skips infinite grades, i.e. the dtype extrema for integers, as GUDHI encodes them. An axis without
+    a finite grade keeps GUDHI's empty reduction ``[max, min]`` for integers and is ``[nan, nan]`` for floats."""
     values = np.asarray(self.get_filtrations_values(), dtype=self.dtype)
     if values.size == 0:
         return np.empty((2, 0), dtype=self.dtype)
     if finite:
-        values = np.where(np.isfinite(values), values, np.nan)
-        return np.asarray(
-            [np.nanmin(values, axis=0), np.nanmax(values, axis=0)], dtype=self.dtype
-        )
+        integer = np.issubdtype(values.dtype, np.integer)
+        lo, hi = inf_bounds(npapi, values.dtype)
+        valid = (lo < values) & (values < hi)
+        lower = np.min(values, axis=0, where=valid, initial=hi)
+        upper = np.max(values, axis=0, where=valid, initial=lo)
+        bounds = np.stack((lower, upper))
+        if not integer:
+            bounds[:, lower == hi] = np.nan
+        return bounds
     return np.asarray([values.min(axis=0), values.max(axis=0)], dtype=self.dtype)
 
 
