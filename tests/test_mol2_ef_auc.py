@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("MDAnalysis")
 
-from multipers.data.MOL2 import EF_AUC  # noqa: E402
+from multipers.data.MOL2 import EF_AUC, EF_from_distance_matrix, theorical_max_EF  # noqa: E402
 
 LABELS = np.array([True, False, False])
 # Tie-free rows: argsort ranks the labels as [T, F, F] and [F, T, F].
@@ -36,3 +36,16 @@ def test_ef_auc_invariant_under_equal_row_duplication(rows):
     distances = np.array(rows)
     duplicated = np.vstack([distances, distances])
     assert EF_AUC(duplicated, LABELS) == pytest.approx(EF_AUC(distances, LABELS))
+
+
+def test_ef_auc_anchored_prefixes():
+    distances = np.array([[0., 1., 2., 3.], [1., 0., 3., 2.]])
+    labels = np.array([True, True, False, False])
+    assert EF_AUC(distances, labels, anchors_in_test=1) == pytest.approx(3 / 4)
+
+
+def test_theoretical_max_matches_best_ef():
+    labels = np.array([False, True, True, False, False, False])
+    distances = np.array([[3., 0., 1., 2., 4., 5.]])
+    expected = EF_from_distance_matrix(distances, labels, alpha=.5, anchors_in_test=False)
+    assert theorical_max_EF(distances, labels, alpha=.5) == pytest.approx(expected)

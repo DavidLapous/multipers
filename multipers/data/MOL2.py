@@ -247,23 +247,17 @@ def EF_AUC(distances: np.ndarray, labels: np.ndarray, anchors_in_test=0):
         distances = distances[None, :]
     assert distances.ndim == 2
     indices = np.argsort(distances, axis=1)
-    out = []
-    for i in range(1, distances.shape[1] + 1):
-        proportion_of_good_indices = (
-            labels[indices[:, :i]].sum(axis=1).mean() - anchors_in_test
-        ) / min(i, labels.sum() - anchors_in_test)
-        out.append(proportion_of_good_indices)
-    # print(out)
-    return np.mean(out)
+    mean_hits = np.cumsum(labels[indices].sum(axis=0)) / distances.shape[0]
+    cutoffs = np.arange(1, distances.shape[1] + 1)
+    return np.mean((mean_hits - anchors_in_test) / np.minimum(cutoffs, labels.sum() - anchors_in_test))
 
 
 def theorical_max_EF(distances, labels, alpha):
+    labels = np.asarray(labels)
     n = len(labels)
     n_max = int(alpha * n)
-    num_true_labels = np.sum(
-        labels == labels[0]
-    )  ## if labels are not True / False, assumes that the first one is a good one
-    return min(n_max, num_true_labels) / alpha
+    num_true_labels = labels.sum() if labels.dtype == bool else np.count_nonzero(labels == labels[0])
+    return min(n_max, num_true_labels) / (num_true_labels * alpha)
 
 
 def theorical_max_EF_from_distances(list_of_distances, list_of_labels, alpha):
