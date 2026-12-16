@@ -6,7 +6,7 @@ import time
 
 from multipers.array_api import api_from_tensors, to_numpy
 from multipers.grids import compute_grid, evaluate_in_grid, sms_in_grid
-from multipers.point_measure import clean_sms, zero_out_sms
+from multipers.point_measure import _zero_out_inside_sm, clean_sms
 from multipers.simplex_tree_multi import (
     SimplexTreeMulti_type,
     _available_strategies,
@@ -71,8 +71,11 @@ def signed_measure(
     mass_default
         Either None, or 'auto' or 'inf', or array-like of floats.
         Where to put the default mass to get a zero-mass measure.
-        This corresponds to zero-out the filtered complex outside of
-        :math:`\{ x\in \mathbb R^n \mid x\le m\}`, where :math:`m` is ``mass_default``.
+        For the Hilbert and Euler measures, this corresponds to zero-out the
+        filtered complex outside of :math:`\{ x\in \mathbb R^n \mid x < m\}`,
+        where :math:`m` is ``mass_default``: a grade at or past :math:`m` in
+        some coordinate has no effect. With ``coordinate_measure``, the cutoff
+        on each axis is the index of the first grid value at or past :math:`m`.
     invariant
         ``"hilbert"`` (or ``"hilbert_function"``), ``"rank"`` (or
         ``"rank_invariant"``, ``"rectangle"``), ``"hook"`` (the rank measure
@@ -489,14 +492,7 @@ def signed_measure(
             # assert not coordinate_measure, "Not implemented"
             from multipers.simplex_tree_multi import _euler_signed_measure
 
-            sms = [
-                _euler_signed_measure(
-                    filtered_complex_,
-                    mass_default=mass_default,
-                    verbose=verbose,
-                )
-            ]
-            fix_mass_default = False
+            sms = [_euler_signed_measure(filtered_complex_, verbose=verbose)]
             if verbose:
                 print(f"Done. ({time.time() - t0:.3f}s)")
         else:
@@ -528,6 +524,15 @@ def signed_measure(
     else:
         raise ValueError("Filtered complex has to be a SimplexTree or a Slicer.")
 
+    if fix_mass_default:
+        # Index i is inside the window exactly when grid[i] < mass_default: drop
+        # the atoms at or past a face (codes past the grid included) first.
+        cutoff = np.asarray(
+            [np.searchsorted(to_numpy(f), m) for f, m in zip(grid, mass_default)]
+        )
+        inside = [np.all(pts < cutoff, axis=1) for pts, _ in sms]
+        sms = [(pts[i], weights[i]) for (pts, weights), i in zip(sms, inside)]
+
     if grid is not None and not coordinate_measure:
         if verbose:
             print("Pushing back the measure to the grid...", end="", flush=True)
@@ -535,7 +540,8 @@ def signed_measure(
         sms = sms_in_grid(
             sms,
             grid=grid,
-            mass_default=mass_default,
+            # Only natively zero-padded measures have atoms at index len(axis).
+            mass_default=None if fix_mass_default else mass_default,
             # num_parameters=num_parameters,
         )
         if verbose:
@@ -546,7 +552,9 @@ def signed_measure(
         if verbose:
             print("Seems that fixing mass default is necessary...", end="", flush=True)
             t0 = time.time()
-        sms = zero_out_sms(sms, mass_default=mass_default)
+        # Python scalars let the backend promote integer grades for a fractional cutoff.
+        corner = (cutoff if coordinate_measure else mass_default).tolist()
+        sms = tuple(_zero_out_inside_sm(pts, w, corner) for pts, w in sms)
         if verbose:
             print(f"Done. ({time.time() - t0:.3f}s)")
 

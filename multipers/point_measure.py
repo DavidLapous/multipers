@@ -3,7 +3,7 @@ from typing import Iterable, Optional
 
 from collections import defaultdict
 
-from multipers.array_api import api_from_tensor, api_from_tensors
+from multipers.array_api import api_from_tensor, api_from_tensors, to_numpy
 
 import multipers.grids as mpg
 import multipers.logs as _mp_logs
@@ -210,33 +210,54 @@ def clean_sms(sms):
 
 def zero_out_sm(pts, weights, mass_default):
     r"""
-    Zeros out the modules outside of \f$ \{ x\in \mathbb R^n \mid x \le \mathrm{mass_default}\}\f$.
+    Zeros out the modules outside of \f$ \{ x\in \mathbb R^n \mid x < \mathrm{mass_default}\}\f$.
+
+    Diracs at or past ``mass_default`` in some coordinate have no mass in this
+    half-open window and are dropped before the corners are added.
     """
-    api = api_from_tensors(pts, weights, mass_default)
+    api = api_from_tensor(pts)
+    w_api = api_from_tensor(weights)
     pts = api.astensor(pts, contiguous=True)
-    weights = api.astensor(weights, contiguous=True)
-    mass_default = api.astensor(mass_default, contiguous=True, dtype=pts.dtype)
+    weights = w_api.astensor(weights, contiguous=True)
+    cutoff = api.astensor(mass_default, device=api.device(pts))
 
-    num_diracs, num_parameters = pts.shape
-    corner_coords = api.cartesian_product(*([api.tensor([1, 0])] * num_parameters))
-    corners = corner_coords > 0
-    corner_signs = 1 - 2 * (api.sum(1 - corner_coords, axis=1) % 2)
+    inside = True
+    for i in range(len(cutoff)):
+        inside = inside & (pts[:, i] < cutoff[i])
+    weights = weights[w_api.astensor(to_numpy(inside), device=w_api.device(weights))]
+    return _zero_out_inside_sm(pts[inside], weights, cutoff)
 
-    new_pts = api.where(
-        corners[:, None, :], pts[None, :, :], mass_default[None, None, :]
+
+def _zero_out_inside_sm(pts, weights, cutoff):
+    """Adds the window corners of diracs already strictly below ``cutoff``, one
+    scalar per coordinate."""
+    api = api_from_tensor(pts)
+    w_api = api_from_tensor(weights)
+    # Each row of `faces` flags the coordinates moved to the cutoff.
+    faces = np.indices((2,) * len(cutoff)).reshape(len(cutoff), -1).T
+    corners = api.astensor(faces == 0, device=api.device(pts))
+    corner_signs = w_api.astensor(
+        1 - 2 * (faces.sum(axis=1) % 2),
+        dtype=weights.dtype,
+        device=w_api.device(weights),
     )
-    new_pts = api.reshape(new_pts, (-1, num_parameters))
 
-    repeated_weights = api.reshape(api.stack([weights] * corners.shape[0]), (-1,))
-    repeated_signs = api.repeat_interleave(corner_signs, num_diracs)
-    new_masses = repeated_weights * repeated_signs
+    new_pts = api.stack(
+        [
+            api.where(corners[:, None, i], pts[None, :, i], cutoff[i])
+            for i in range(len(cutoff))
+        ],
+        axis=-1,
+    )
+    new_pts = api.reshape(new_pts, (-1, len(cutoff)))
+    new_masses = w_api.reshape(corner_signs[:, None] * weights[None, :], (-1,))
 
     return clean_signed_measure(new_pts, new_masses)
 
 
 def zero_out_sms(sms, mass_default):
     r"""
-    Zeros out the modules outside of \f$ \{ x\in \mathbb R^n \mid x \le \mathrm{mass_default}\}\f$.
+    Zeros out the modules outside of \f$ \{ x\in \mathbb R^n \mid x < \mathrm{mass_default}\}\f$.
     """
     return tuple(zero_out_sm(pts, weights, mass_default) for pts, weights in sms)
 
