@@ -36,9 +36,9 @@ if(NOT EXISTS "${MULTIPERS_2PAC_SOURCE_DIR}/matrices.hpp" OR NOT EXISTS "${MULTI
 endif()
 
 set(MULTIPERS_FEATURE_AIDA ${MULTIPERS_ENABLE_AIDA})
-if(NOT EXISTS "${CMAKE_SOURCE_DIR}/ext/AIDA/src/aida_decompose.cpp"
+if(NOT EXISTS "${CMAKE_SOURCE_DIR}/ext/AIDA/src/aida_decompose_impl.hpp"
    OR NOT EXISTS "${CMAKE_SOURCE_DIR}/ext/AIDA/include/aida_interface.hpp"
-   OR NOT EXISTS "${CMAKE_SOURCE_DIR}/ext/Persistence-Algebra/include/grlina/graded_matrix.hpp")
+   OR NOT EXISTS "${CMAKE_SOURCE_DIR}/ext/Persistence-Algebra/include/grlina/matrices/coord.hpp")
   set(MULTIPERS_FEATURE_AIDA OFF)
 endif()
 
@@ -55,7 +55,7 @@ if(NOT EXISTS "${MULTIPERS_HERA_SOURCE_DIR}/include/hera/matching_distance.h")
 endif()
 
 set(MULTIPERS_FEATURE_PERSISTENCE_ALGEBRA ${MULTIPERS_ENABLE_PERSISTENCE_ALGEBRA})
-if(NOT EXISTS "${CMAKE_SOURCE_DIR}/ext/Persistence-Algebra/include/grlina/r2graded_matrix.hpp")
+if(NOT EXISTS "${CMAKE_SOURCE_DIR}/ext/Persistence-Algebra/include/grlina/module/module_base.hpp")
   set(MULTIPERS_FEATURE_PERSISTENCE_ALGEBRA OFF)
 endif()
 

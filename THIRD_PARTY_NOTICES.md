@@ -9,20 +9,20 @@ Distributed `multipers` artifacts containing the Skyscraper-Invariant backend ar
 - `AIDA`
   - Upstream: https://github.com/JanJend/AIDA
   - Source in this repository: `ext/AIDA/`
-  - Commit used in this workspace: `4b5bb485a5738878783d1517ebd3b2bc0d19e13d`
+  - Commit used in this workspace: `081f220e7ce07d888829f53904ec23eece6e6db3`
   - License: GPL-3.0-or-later (see `ext/AIDA/LICENSE`)
 
 - `Persistence-Algebra`
   - Upstream: https://github.com/JanJend/Persistence-Algebra
   - Source in this repository: `ext/Persistence-Algebra/`
-  - Commit used in this workspace: `07e2c0d0bd7b6b48f6a584eee42d4c6ad583e078`
+  - Commit used in this workspace: `95be2c8ab00b1451b2cd2b89cf38fe219b2abe74`
   - License: GPL-3.0-or-later (see `ext/Persistence-Algebra/LICENSE`)
 
 - `Skyscraper-Invariant`
   - Upstream: https://github.com/JanJend/Skyscraper-Invariant
   - Fork: https://github.com/DavidLapous/Skyscraper-Invariant
   - Source in this repository: `ext/Skyscraper-Invariant/`
-  - Commit used in this workspace: `cea2ef8fd7dcdba24bd3c53820b18287de1308fe`
+  - Commit used in this workspace: `6d2791006c8dc51337b67ea3710eb8caaaed7a9e`
   - License: GPL-3.0-only (see upstream `README.md` and `ext/Skyscraper-Invariant/LICENSE`)
 
 - `function_delaunay`

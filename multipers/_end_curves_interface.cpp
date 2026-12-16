@@ -42,8 +42,8 @@ inline std::int64_t rounded_index(double value, std::size_t axis) {
   return static_cast<std::int64_t>(rounded);
 }
 
-inline index_point point_from_degree(const std::pair<double, double>& degree) {
-  return {rounded_index(degree.first, 0), rounded_index(degree.second, 1)};
+inline index_point point_from_degree(const multipers::aida_matrix::degree_type& degree) {
+  return {rounded_index(degree[0], 0), rounded_index(degree[1], 1)};
 }
 
 inline void sort_unique_vertices(index_curve& points) {
@@ -73,8 +73,8 @@ index_curve spread_support_vertices(const Summand& summand,
   index_curve points = rows;
   std::vector<std::array<bool, 2>> terminated(rows.size(), {false, false});
 
-  for (std::size_t relation_id = 0; relation_id < summand.data.size(); ++relation_id) {
-    const auto& relation = summand.data[relation_id];
+  for (int relation_id = 0; relation_id < summand.get_num_cols(); ++relation_id) {
+    const auto& relation = summand.column(relation_id);
     if (relation.empty()) {
       continue;
     }
@@ -161,7 +161,7 @@ inline void append_curve(index_curves& out, index_curve curve, bool sort) {
 
 inline auto aida_decomposition(const Slicer& slicer, int degree, bool aida_sort, bool verbose, bool progress) {
   auto prepared = multipers::nanobind_helpers::extract_bifiltration_minpres_degree_block(slicer, degree);
-  aida::AIDA_functor functor;
+  aida::AIDA_functor<> functor;
   functor.config.show_info = verbose;
   functor.config.sort_output = false;
   functor.config.sort = aida_sort;

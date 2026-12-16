@@ -38,19 +38,21 @@ nb::object summand_to_slicer(nb::object target,
                              int degree,
                              bool is_squeezed,
                              const nb::object& filtration_grid) {
-  std::vector<int> dimensions(summand.row_degrees.size() + summand.col_degrees.size());
-  std::fill_n(dimensions.begin(), summand.row_degrees.size(), degree);
-  std::fill(dimensions.begin() + static_cast<std::ptrdiff_t>(summand.row_degrees.size()), dimensions.end(), degree + 1);
+  const std::size_t num_rows = summand.row_degrees.size();
+  std::vector<int> dimensions(num_rows + summand.col_degrees.size());
+  std::fill_n(dimensions.begin(), num_rows, degree);
+  std::fill(dimensions.begin() + static_cast<std::ptrdiff_t>(num_rows), dimensions.end(), degree + 1);
 
   std::vector<std::vector<int>> boundaries(dimensions.size());
-  for (std::size_t i = 0; i < summand.data.size(); ++i) {
-    boundaries[summand.row_degrees.size() + i] = summand.data[i];
+  for (int i = 0; i < summand.get_num_cols(); ++i) {
+    const auto& column = summand.column(i);
+    boundaries[num_rows + static_cast<std::size_t>(i)].assign(column.begin(), column.end());
   }
 
   std::vector<std::pair<double, double>> filtration_values;
-  filtration_values.reserve(summand.row_degrees.size() + summand.col_degrees.size());
-  filtration_values.insert(filtration_values.end(), summand.row_degrees.begin(), summand.row_degrees.end());
-  filtration_values.insert(filtration_values.end(), summand.col_degrees.begin(), summand.col_degrees.end());
+  filtration_values.reserve(dimensions.size());
+  for (const auto& grade : summand.row_degrees) filtration_values.emplace_back(grade[0], grade[1]);
+  for (const auto& grade : summand.col_degrees) filtration_values.emplace_back(grade[0], grade[1]);
 
   nb::object compact_grid = nb::none();
   if (is_squeezed) {
@@ -112,7 +114,7 @@ NB_MODULE(_aida_interface, m) {
         }
         auto prepared = mpaida::build_input_from_slicer(target);
 
-        aida::AIDA_functor functor;
+        aida::AIDA_functor<> functor;
         functor.config.show_info = verbose;
         functor.config.sort_output = false;
         functor.config.sort = sort;

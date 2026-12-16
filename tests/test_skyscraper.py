@@ -65,7 +65,7 @@ def test_native_bridge_accepts_nonsquare_presentation():
     assert invariant.filtered_rank(0, (0, 0), (0, 0)) == 1
     assert invariant.metadata["degree"] == 0
     assert invariant.metadata["coordinates"] == "physical"
-    assert invariant.metadata["backend_revision"] == "cea2ef8fd7dcdba24bd3c53820b18287de1308fe"
+    assert invariant.metadata["backend_revision"] == "bc8ad2593ded423cc230555d5d866b32cdf190de+multipers-core-v1"
 
     constant_presentation = SlicerType(
         [[]],

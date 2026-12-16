@@ -72,25 +72,21 @@ inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_al
 
 }  // namespace multipers
 
-#if !MULTIPERS_DISABLE_PERSISTENCE_ALGEBRA_INTERFACE && __has_include(<grlina/r2graded_matrix.hpp>)
 #define MULTIPERS_HAS_PERSISTENCE_ALGEBRA_INTERFACE 1
-#include <grlina/r2graded_matrix.hpp>
-#else
-#define MULTIPERS_HAS_PERSISTENCE_ALGEBRA_INTERFACE 0
-#endif
+#include <grlina/graded_linear_system.hpp>
+#include <grlina/matrices/r2.hpp>
+#include <grlina/module/module_base.hpp>
 
 namespace multipers {
 
 inline bool persistence_algebra_interface_available() { return MULTIPERS_HAS_PERSISTENCE_ALGEBRA_INTERFACE; }
-
-#if MULTIPERS_HAS_PERSISTENCE_ALGEBRA_INTERFACE
 
 namespace persistence_algebra_detail {
 
 using pa_index = int;
 using pa_degree = graded_linalg::r2degree;
 using pa_matrix = graded_linalg::R2GradedSparseMatrix<pa_index>;
-using pa_resolution = graded_linalg::R2Resolution<pa_index>;
+using pa_module = graded_linalg::R2Module<pa_index>;
 
 inline std::size_t first_index_of_dimension(std::span<const Gudhi::multi_persistence::Chain_dimension> dimensions,
                                             int dim) {
@@ -150,11 +146,12 @@ inline pa_matrix build_boundary_matrix(const Gudhi::multi_persistence::Slicer& s
       data[i - col_begin] = local_boundary(slicer.get_boundary(i), row_begin, row_end, i - col_begin);
       col_degrees.push_back(to_pa_degree(filtrations[i], encoding));
     }
-    return pa_matrix(static_cast<pa_index>(col_end - col_begin),
+    pa_matrix matrix(static_cast<pa_index>(col_end - col_begin),
                      static_cast<pa_index>(row_end - row_begin),
-                     data,
                      std::move(col_degrees),
                      std::move(row_degrees));
+    matrix.assign_data(data);
+    return matrix;
   });
 }
 
@@ -163,7 +160,7 @@ inline void append_rows_as_generators(const pa_matrix& matrix,
                                       int degree,
                                       persistence_algebra_interface_output<index_type>& out) {
   for (const auto& row_degree : matrix.row_degrees) {
-    out.filtration_values.emplace_back(row_degree.first, row_degree.second);
+    out.filtration_values.emplace_back(row_degree[0], row_degree[1]);
     out.boundaries.emplace_back();
     out.dimensions.push_back(degree);
   }
@@ -175,10 +172,11 @@ inline void append_columns_as_generators(const pa_matrix& matrix,
                                          index_type row_shift,
                                          persistence_algebra_interface_output<index_type>& out) {
   for (pa_index col = 0; col < matrix.get_num_cols(); ++col) {
-    out.filtration_values.emplace_back(matrix.col_degrees[col].first, matrix.col_degrees[col].second);
+    out.filtration_values.emplace_back(matrix.col_degrees[col][0], matrix.col_degrees[col][1]);
+    const auto& column = matrix.column(col);
     std::vector<index_type> boundary;
-    boundary.reserve(matrix.data[col].size());
-    for (const auto row_idx : matrix.data[col]) {
+    boundary.reserve(column.size());
+    for (const auto row_idx : column) {
       boundary.push_back(static_cast<index_type>(row_idx) + row_shift);
     }
     out.boundaries.push_back(std::move(boundary));
@@ -199,11 +197,11 @@ inline std::vector<pa_index> invert_permutation(const std::vector<pa_index>& new
   return old_to_new;
 }
 
-inline void colexify_resolution(pa_resolution& resolution) {
-  resolution.d1.sort_rows_colexicographically();
-  const auto relation_new_to_old = resolution.d1.sort_columns_colexicographically_with_output();
-  resolution.d2.permute_rows_graded(invert_permutation(relation_new_to_old));
-  resolution.d2.sort_columns_colexicographically();
+inline void colexify_resolution(pa_matrix& d1, pa_matrix& d2) {
+  d1.sort_rows_colexicographically();
+  const auto relation_new_to_old = d1.sort_columns_colexicographically_with_output();
+  d2.permute_rows_graded(invert_permutation(relation_new_to_old));
+  d2.sort_columns_colexicographically();
 }
 
 inline bool degree_leq(const pa_degree& left, const pa_degree& right) {
@@ -264,7 +262,7 @@ inline f2_sparse_basis build_relation_basis(const pa_matrix& presentation, const
   f2_sparse_basis basis;
   for (pa_index col = 0; col < presentation.get_num_cols(); ++col) {
     if (degree_leq(presentation.col_degrees[col], max_degree)) {
-      add_to_f2_basis(normalize_f2_column(presentation.data[col]), basis);
+      add_to_f2_basis(normalize_f2_column(presentation.get_col(col)), basis);
     }
   }
   return basis;
@@ -298,11 +296,20 @@ inline persistence_algebra_interface_output<index_type> convert_minpres_to_outpu
     return out;
   }
 
-  pa_resolution resolution(matrix, false);
-  colexify_resolution(resolution);
-  append_rows_as_generators(resolution.d1, degree, out);
-  append_columns_as_generators(resolution.d1, degree + 1, 0, out);
-  append_columns_as_generators(resolution.d2, degree + 2, static_cast<index_type>(resolution.d1.get_num_rows()), out);
+  pa_module module(std::move(matrix));
+  module.compute_projective_resolution();
+  auto& d1 = module.presentation();
+  const bool has_syzygies = module.proj_res_.size() > 1;
+  if (has_syzygies) {
+    colexify_resolution(d1, module.proj_res_[1]);
+  } else {
+    colexify_minpres(d1);
+  }
+  append_rows_as_generators(d1, degree, out);
+  append_columns_as_generators(d1, degree + 1, 0, out);
+  if (has_syzygies) {
+    append_columns_as_generators(module.proj_res_[1], degree + 2, static_cast<index_type>(d1.get_num_rows()), out);
+  }
   return out;
 }
 
@@ -354,7 +361,7 @@ inline pa_matrix build_morphism_matrix(const pa_matrix& source_presentation,
   }
   for (pa_index rel = 0; rel < source_presentation.get_num_cols(); ++rel) {
     std::vector<pa_index> image;
-    for (const auto source_row : source_presentation.data[rel]) {
+    for (const auto source_row : source_presentation.column(rel)) {
       image = xor_sorted_columns(image, data[source_row]);
     }
     if (!reduce_by_target_relations(std::move(image), target_presentation, source_presentation.col_degrees[rel])
@@ -363,23 +370,23 @@ inline pa_matrix build_morphism_matrix(const pa_matrix& source_presentation,
           "Persistence-Algebra morphism does not send source relations into the target relation submodule.");
     }
   }
-  return pa_matrix(static_cast<pa_index>(num_columns),
-                   target_presentation.get_num_rows(),
-                   data,
-                   source_presentation.row_degrees,
-                   target_presentation.row_degrees);
+  pa_matrix morphism(static_cast<pa_index>(num_columns),
+                     target_presentation.get_num_rows(),
+                     source_presentation.row_degrees,
+                     target_presentation.row_degrees);
+  morphism.assign_data(data);
+  return morphism;
 }
 
 inline pa_matrix empty_submodule(const pa_matrix& presentation) {
   pa_matrix out(0, presentation.get_num_rows());
   out.row_degrees = presentation.row_degrees;
-  out.inherit_compatible_sorting(presentation);
+  out.compatibly_sorted = presentation.compatibly_sorted;
   return out;
 }
 
 inline pa_matrix finalize_minimize(pa_matrix matrix) {
-  matrix.sort_columns_lexicographically();
-  matrix.sort_rows_lexicographically();
+  matrix.sort_compatibly();
   matrix.minimize();
   return matrix;
 }
@@ -401,12 +408,10 @@ inline pa_matrix build_minimal_presentation(const Gudhi::multi_persistence::Slic
   auto cycles = first.graded_kernel();
   pa_matrix ambient(0, cycles.get_num_rows());
   ambient.row_degrees = cycles.row_degrees;
-  ambient.refresh_compatible_sorted();
 
   auto cycles_for_presentation = cycles;
   auto kernel_presentation = cycles_for_presentation.presentation_of_submodule(ambient);
-  kernel_presentation.sort_columns_lexicographically();
-  kernel_presentation.sort_rows_lexicographically();
+  kernel_presentation.sort_compatibly();
   kernel_presentation.minimize();
 
   auto cycles_copy = cycles;
@@ -461,8 +466,7 @@ inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_al
     const Gudhi::multi_persistence::Slicer& input,
     int degree) {
   auto presentation = persistence_algebra_detail::build_boundary_matrix(input, degree + 1);
-  presentation.sort_columns_lexicographically();
-  presentation.sort_rows_lexicographically();
+  presentation.sort_compatibly();
   presentation.minimize();
 
   const persistence_algebra_detail::pa_degree step{1, 1};
@@ -471,14 +475,13 @@ inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_al
   persistence_algebra_detail::pa_matrix zero(0, presentation.get_num_rows());
   zero.col_degrees = {};
   zero.row_degrees = presentation.row_degrees;
-  zero.inherit_compatible_sorting(presentation);
+  zero.compatibly_sorted = presentation.compatibly_sorted;
   auto shifted =
       graded_linalg::shifted_identity<persistence_algebra_detail::pa_degree, persistence_algebra_detail::pa_matrix>(
           presentation.row_degrees, step);
   auto ker_epsilon = shifted.inverse_image(presentation, zero);
   auto death = ker_epsilon.presentation_of_submodule(original);
-  death.sort_columns_lexicographically();
-  death.sort_rows_lexicographically();
+  death.sort_compatibly();
   death.minimize_variant();
 
   auto out = persistence_algebra_detail::convert_minpres_to_output<int>(std::move(death), degree, false);
@@ -535,63 +538,6 @@ inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_al
         return source_presentation;
       });
 }
-
-#else
-
-namespace persistence_algebra_detail {
-
-[[noreturn]] inline void unavailable() {
-  throw std::runtime_error(
-      "Persistence-Algebra interface is not available at compile time. Initialize ext/Persistence-Algebra and "
-      "rebuild.");
-}
-
-}  // namespace persistence_algebra_detail
-
-inline Gudhi::multi_persistence::Multi_parameter_filtered_complex
-persistence_algebra_minpres_contiguous_interface(const Gudhi::multi_persistence::Slicer&, int, bool) {
-  persistence_algebra_detail::unavailable();
-}
-
-inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_death_curve_contiguous_interface(
-    const Gudhi::multi_persistence::Slicer&,
-    int) {
-  persistence_algebra_detail::unavailable();
-}
-
-inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_kernel_contiguous_interface(
-    const Gudhi::multi_persistence::Slicer&,
-    const Gudhi::multi_persistence::Slicer&,
-    const packed_morphism_columns&,
-    int) {
-  persistence_algebra_detail::unavailable();
-}
-
-inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_image_contiguous_interface(
-    const Gudhi::multi_persistence::Slicer&,
-    const Gudhi::multi_persistence::Slicer&,
-    const packed_morphism_columns&,
-    int) {
-  persistence_algebra_detail::unavailable();
-}
-
-inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_cokernel_contiguous_interface(
-    const Gudhi::multi_persistence::Slicer&,
-    const Gudhi::multi_persistence::Slicer&,
-    const packed_morphism_columns&,
-    int) {
-  persistence_algebra_detail::unavailable();
-}
-
-inline Gudhi::multi_persistence::Multi_parameter_filtered_complex persistence_algebra_coimage_contiguous_interface(
-    const Gudhi::multi_persistence::Slicer&,
-    const Gudhi::multi_persistence::Slicer&,
-    const packed_morphism_columns&,
-    int) {
-  persistence_algebra_detail::unavailable();
-}
-
-#endif
 
 }  // namespace multipers
 

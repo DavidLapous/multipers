@@ -45,7 +45,6 @@ enum MetadataField : std::uint16_t {
 
 constexpr std::uint16_t computation_metadata = MaxInducedRank | RankCap | CompleteSubspaceMode | Algorithm | Field |
                                                CoordinateOrder | BackendRevision | SlopeTolerance;
-constexpr const char* backend_revision = "cea2ef8fd7dcdba24bd3c53820b18287de1308fe";
 
 struct SkyscraperInvariant {
   hnf::GridResult result;
@@ -58,22 +57,28 @@ struct SkyscraperInvariant {
 
 hnf::Presentation presentation_from_slicer(nb::handle object) {
   auto block = multipers::nanobind_helpers::extract_skyscraper_minpres_degree_block(object);
-  const auto finite_grade = [](const auto& grade) { return std::isfinite(grade.first) && std::isfinite(grade.second); };
-  if (!std::all_of(block.row_grades.begin(), block.row_grades.end(), finite_grade) ||
-      !std::all_of(block.relation_grades.begin(), block.relation_grades.end(), finite_grade))
-    throw std::invalid_argument("Summand grades must be finite.");
+  const auto degrees = [](const auto& grades) {
+    std::vector<hnf::Degree> out;
+    out.reserve(grades.size());
+    for (const auto& [x, y] : grades) {
+      if (!std::isfinite(x) || !std::isfinite(y)) throw std::invalid_argument("Summand grades must be finite.");
+      out.push_back({x, y});
+    }
+    return out;
+  };
+  auto rows = degrees(block.row_grades);
+  auto columns = degrees(block.relation_grades);
   auto boundaries = multipers::nanobind_helpers::localize_degree_block_relation_boundaries(block);
-  hnf::Presentation out(static_cast<int>(block.relation_grades.size()), static_cast<int>(block.row_grades.size()));
-  out.row_degrees = std::move(block.row_grades);
-  out.col_degrees = std::move(block.relation_grades);
-  out.data.reserve(boundaries.size());
   for (auto& boundary : boundaries) {
     std::sort(boundary.begin(), boundary.end());
     if (std::adjacent_find(boundary.begin(), boundary.end()) != boundary.end())
       throw std::invalid_argument("F2 relation boundaries must not contain duplicate indices.");
-    out.data.push_back(std::move(boundary));
   }
-  return out;
+  return hnf::Presentation(static_cast<int>(block.relation_grades.size()),
+                           static_cast<int>(block.row_grades.size()),
+                           boundaries,
+                           std::move(columns),
+                           std::move(rows));
 }
 
 nb::object array(const nb::object& numpy, const nb::object& value, const char* dtype) {
@@ -147,10 +152,9 @@ void validate(const hnf::GridResult& result) {
     throw std::invalid_argument("Grids, box, slopes, and corners must be finite.");
   if (!valid_axis(result.x_grid) || !valid_axis(result.y_grid))
     throw std::invalid_argument("Grid axes must be nonempty and strictly increasing.");
-  if (!finite(result.measure_lower.first) || !finite(result.measure_lower.second) ||
-      !finite(result.measure_upper.first) || !finite(result.measure_upper.second) ||
-      result.measure_lower.first >= result.measure_upper.first ||
-      result.measure_lower.second >= result.measure_upper.second)
+  if (!finite(result.measure_lower[0]) || !finite(result.measure_lower[1]) || !finite(result.measure_upper[0]) ||
+      !finite(result.measure_upper[1]) || result.measure_lower[0] >= result.measure_upper[0] ||
+      result.measure_lower[1] >= result.measure_upper[1])
     throw std::invalid_argument("box must define a finite nonempty rectangle.");
   if (result.x_grid.size() > std::numeric_limits<std::size_t>::max() / result.y_grid.size() ||
       result.source_offsets.size() != result.x_grid.size() * result.y_grid.size() + 1)
@@ -173,7 +177,7 @@ void validate(const hnf::GridResult& result) {
     throw std::invalid_argument("Invalid packed corners.");
   if (!std::all_of(result.slopes.begin(), result.slopes.end(), finite) ||
       !std::all_of(result.corners.begin(), result.corners.end(), [&](const auto& corner) {
-        return finite(corner.first) && finite(corner.second);
+        return finite(corner[0]) && finite(corner[1]);
       }))
     throw std::invalid_argument("Grids, box, slopes, and corners must be finite.");
 }
@@ -211,7 +215,7 @@ hnf::GridResult result_from_arrays(const nb::object& x_grid,
   if (corners.shape(1) != 2) throw std::invalid_argument("corners must have shape (n, 2)");
   result.corners.reserve(corners.shape(0));
   for (std::size_t i = 0; i < corners.shape(0); ++i) {
-    result.corners.emplace_back(corners.data()[2 * i], corners.data()[2 * i + 1]);
+    result.corners.push_back({corners.data()[2 * i], corners.data()[2 * i + 1]});
   }
   validate(result);
   return result;
@@ -227,10 +231,9 @@ nb::object vector_array(const std::vector<std::size_t>& values) {
 }
 
 nb::object box_array(const hnf::GridResult& result) {
-  return vector_array(std::vector<double>{result.measure_lower.first,
-                                          result.measure_lower.second,
-                                          result.measure_upper.first,
-                                          result.measure_upper.second})
+  return vector_array(
+             std::vector<double>{
+                 result.measure_lower[0], result.measure_lower[1], result.measure_upper[0], result.measure_upper[1]})
       .attr("reshape")(2, 2);
 }
 
@@ -238,8 +241,8 @@ nb::object corners_array(const hnf::GridResult& result) {
   std::vector<double> copied;
   copied.reserve(result.corners.size() * 2);
   for (const auto& corner : result.corners) {
-    copied.push_back(corner.first);
-    copied.push_back(corner.second);
+    copied.push_back(corner[0]);
+    copied.push_back(corner[1]);
   }
   return nb::cast(multipers::nanobind_utils::owned_array(std::move(copied), {result.corners.size(), std::size_t{2}}));
 }
@@ -340,7 +343,7 @@ std::size_t cell_at(const hnf::GridResult& result, double x, double y) {
          static_cast<std::size_t>(x_it - result.x_grid.begin() - 1);
 }
 
-std::pair<double, double> coordinate(const std::vector<double>& value, const char* name) {
+hnf::Degree coordinate(const std::vector<double>& value, const char* name) {
   if (value.size() != 2 || !std::isfinite(value[0]) || !std::isfinite(value[1]))
     throw std::invalid_argument(std::string(name) + " must be a finite 2D coordinate.");
   return {value[0], value[1]};
@@ -349,14 +352,14 @@ std::pair<double, double> coordinate(const std::vector<double>& value, const cha
 std::size_t filtered_rank_in_cell(const hnf::GridResult& result,
                                   double theta,
                                   std::size_t cell,
-                                  const std::pair<double, double>& target) {
+                                  const hnf::Degree& target) {
   std::size_t total = 0;
   for (std::size_t factor = result.source_offsets[cell]; factor < result.source_offsets[cell + 1]; ++factor) {
     if (result.slopes[factor] < theta) continue;
     for (std::size_t piece = result.staircase_offsets[factor]; piece < result.staircase_offsets[factor + 1]; ++piece) {
       bool blocked = false;
       for (std::size_t corner = result.corner_offsets[piece]; corner < result.corner_offsets[piece + 1]; ++corner)
-        blocked |= result.corners[corner].first <= target.first && result.corners[corner].second <= target.second;
+        blocked |= result.corners[corner][0] <= target[0] && result.corners[corner][1] <= target[1];
       total += !blocked;
     }
   }
@@ -370,9 +373,9 @@ std::size_t filtered_rank(const SkyscraperInvariant& invariant,
   if (!std::isfinite(theta)) throw std::invalid_argument("theta must be finite.");
   const auto source = coordinate(source_value, "source");
   const auto target = coordinate(target_value, "target");
-  if (target.first < source.first || target.second < source.second) return 0;
+  if (target[0] < source[0] || target[1] < source[1]) return 0;
   const auto& result = invariant.result;
-  const auto cell = cell_at(result, source.first, source.second);
+  const auto cell = cell_at(result, source[0], source[1]);
   if (cell == std::numeric_limits<std::size_t>::max()) return 0;
   return filtered_rank_in_cell(result, theta, cell, target);
 }
@@ -512,7 +515,7 @@ NB_MODULE(_skyscraper_interface, m) {
               nb::gil_scoped_release release;
               for (std::size_t iy = 0; iy < self.result.y_grid.size(); ++iy)
                 for (std::size_t ix = 0; ix < self.result.x_grid.size(); ++ix)
-                  if (self.result.x_grid[ix] <= target.first && self.result.y_grid[iy] <= target.second) {
+                  if (self.result.x_grid[ix] <= target[0] && self.result.y_grid[iy] <= target[1]) {
                     const auto cell = iy * self.result.x_grid.size() + ix;
                     ranks[cell] = filtered_rank_in_cell(self.result, theta, cell, target);
                   }
@@ -587,8 +590,8 @@ NB_MODULE(_skyscraper_interface, m) {
          std::size_t max_rank,
          int degree) {
         if (box.shape(0) != 2 || box.shape(1) != 2) throw std::invalid_argument("box must have shape (2, 2).");
-        const std::pair<double, double> lower{box.data()[0], box.data()[1]};
-        const std::pair<double, double> upper{box.data()[2], box.data()[3]};
+        const hnf::Degree lower{box.data()[0], box.data()[1]};
+        const hnf::Degree upper{box.data()[2], box.data()[3]};
         const auto valid_axis = [](const std::vector<double>& axis) {
           return !axis.empty() &&
                  std::all_of(axis.begin(), axis.end(), [](double value) { return std::isfinite(value); }) &&
@@ -596,8 +599,8 @@ NB_MODULE(_skyscraper_interface, m) {
         };
         if (!valid_axis(x_grid) || !valid_axis(y_grid))
           throw std::invalid_argument("Grid axes must be nonempty and strictly increasing.");
-        if (!std::isfinite(lower.first) || !std::isfinite(lower.second) || !std::isfinite(upper.first) ||
-            !std::isfinite(upper.second) || lower.first >= upper.first || lower.second >= upper.second)
+        if (!std::isfinite(lower[0]) || !std::isfinite(lower[1]) || !std::isfinite(upper[0]) ||
+            !std::isfinite(upper[1]) || lower[0] >= upper[0] || lower[1] >= upper[1])
           throw std::invalid_argument("box must define a finite nonempty rectangle.");
         if (max_rank < 1) throw std::invalid_argument("max_rank must be positive.");
         std::vector<hnf::Presentation> input;
@@ -614,7 +617,6 @@ NB_MODULE(_skyscraper_interface, m) {
           nb::gil_scoped_release release;
           result = hnf::fixed_grid_invariant(input, x_grid, y_grid, lower, upper, max_rank);
         }
-        result.backend_revision = backend_revision;
         validate(result);
         SkyscraperInvariant out;
         out.result = std::move(result);

@@ -4,13 +4,9 @@ if(MULTIPERS_FEATURE_AIDA)
   add_library(
     multipers_aida_static
     STATIC
-    "${CMAKE_SOURCE_DIR}/ext/AIDA/src/aida_decompose.cpp"
-    "${CMAKE_SOURCE_DIR}/ext/AIDA/src/aida_functions.cpp"
     "${CMAKE_SOURCE_DIR}/ext/AIDA/src/aida_helpers.cpp"
-    "${CMAKE_SOURCE_DIR}/ext/AIDA/src/aida_interface.cpp"
     "${CMAKE_SOURCE_DIR}/ext/AIDA/src/config.cpp"
     "${CMAKE_SOURCE_DIR}/ext/AIDA/src/option_parser.cpp"
-    "${CMAKE_SOURCE_DIR}/ext/AIDA/src/block.cpp"
   )
   target_include_directories(
     multipers_aida_static
