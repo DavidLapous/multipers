@@ -128,79 +128,6 @@ def _replace_muphasa_streams_active(text: str) -> str:
     return "".join(out)
 
 
-def _patch_muphasa_priority_queue_guards(text: str, rel_path: Path) -> str:
-    if rel_path.name != "main.cpp":
-        return text
-    lines = text.splitlines(keepends=True)
-    out = []
-    for line in lines:
-        stripped = line.lstrip()
-        if stripped.startswith(("//", "/*", "*")):
-            out.append(line)
-            continue
-        out.append(
-            line.replace(
-                "while(v == grades.top()){",
-                "while(!grades.empty() && v == grades.top()){",
-            )
-        )
-    return "".join(out)
-
-
-def _patch_muphasa_bigraded_homology(text: str, rel_path: Path) -> str:
-    if rel_path.name != "main.cpp":
-        return text
-
-    start = text.index("Matrix computeKernel_2p(")
-    stop = text.index("\n/* Presentations */", start)
-    kernel = _replace_once(
-        text[start:stop],
-        "        Syz.push_back(std::vector<signature_t>());\n",
-        """        Syz.push_back(std::vector<signature_t>());
-        if(columns[i].get_pivot_index() == -1){
-            syzygies.push_back(std::move(columns[i].syzygy));
-            Syz[i].push_back(signature_t(columns[i].grade, syzygies.size()-1));
-        }
-""",
-        rel_path,
-    )
-    text = text[:start] + kernel + text[stop:]
-
-    start = text.index(
-        "std::pair<Matrix, hash_map<size_t, grade_t>> compute_presentation_2p("
-    )
-    presentation = _replace_once(
-        text[start:],
-        """    hash_map<size_t, size_t> index_map_low, index_map_high;
-    for(size_t i=0; i<generating_set_kernel.size(); i++){
-        generating_set_kernel[i].signature_index = i;
-        index_map_high[generating_set_kernel[i].grade.back()] = i;
-        if(index_map_low.find(generating_set_kernel[i].grade.back()) == index_map_low.end()){
-            index_map_low[generating_set_kernel[i].grade.back()] = i;
-        }
-    }
-""",
-        """    for(size_t i=0; i<generating_set_kernel.size(); i++){
-        generating_set_kernel[i].signature_index = i;
-    }
-""",
-        rel_path,
-    )
-    presentation = _replace_once(
-        presentation,
-        "        for( size_t i=0; i<=index_map_high[v.back()]; i++ ){\n",
-        """        const auto active_kernel_count = std::upper_bound(
-            generating_set_kernel.begin(), generating_set_kernel.end(), v.back(),
-            [](const auto grade, const auto& generator) {
-                return grade < generator.grade.back();
-            }) - generating_set_kernel.begin();
-        for( size_t i=0; i<static_cast<size_t>(active_kernel_count); i++ ){
-""",
-        rel_path,
-    )
-    return text[:start] + presentation
-
-
 def _ensure_function_delaunay_log_include(text: str, rel_path: Path) -> str:
     include = "#include <function_delaunay/log_utils.h>"
     if rel_path.name == "log_utils.h" or include in text:
@@ -1123,8 +1050,6 @@ def _muphasa_targets() -> dict[Path, str]:
         rel = path.relative_to(REPO_ROOT)
         original = path.read_text()
         patched = _replace_muphasa_streams_active(original)
-        patched = _patch_muphasa_priority_queue_guards(patched, rel)
-        patched = _patch_muphasa_bigraded_homology(patched, rel)
         if patched != original:
             patched = _ensure_muphasa_log_include(patched, rel)
             out[rel] = patched
