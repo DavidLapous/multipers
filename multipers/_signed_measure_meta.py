@@ -380,6 +380,7 @@ def signed_measure(
                 print(f"Done. ({time.time() - t0:.3f}s)")
 
     fix_mass_default = mass_default is not None
+    generator_atoms = False  # The measure reads the Slicer generators in index space.
     if is_slicer(filtered_complex_):
         if verbose:
             print("Input is a slicer.")
@@ -423,6 +424,7 @@ def signed_measure(
                     )[0]
                     for d in degrees
                 ]
+                generator_atoms = True
                 if verbose:
                     print(f"Done. ({time.time() - t0:.3f}s)")
             elif (invariant is None or "euler" in invariant) and (
@@ -435,6 +437,7 @@ def signed_measure(
                     filtered_complex_,
                     shift=0,  # no minpres
                 )
+                generator_atoms = True
                 if verbose:
                     print(f"Done. ({time.time() - t0:.3f}s)")
             else:
@@ -524,13 +527,18 @@ def signed_measure(
     else:
         raise ValueError("Filtered complex has to be a SimplexTree or a Slicer.")
 
-    if invariant == "euler" and is_slicer(filtered_complex_):
-        [(points, weights)] = sms
-        on_grid = points < np.asarray([len(axis) for axis in grid])
-        if filtered_complex_._grade_encoding == "indexed":
-            on_grid &= points != -2
-        on_grid = on_grid.all(axis=1)
-        sms = [(np.maximum(points[on_grid], 0), weights[on_grid])]
+    if generator_atoms:
+        # Codes past an axis (+inf) leave the grid; codes below it (-inf) read at index 0.
+        sizes = np.asarray([len(axis) for axis in grid])
+        indexed = filtered_complex_._grade_encoding == "indexed"
+        on_grid_sms = []
+        for points, weights in sms:
+            on_grid = points < sizes
+            if indexed:
+                on_grid &= points != -2
+            on_grid = on_grid.all(axis=1)
+            on_grid_sms.append((np.maximum(points[on_grid], 0), weights[on_grid]))
+        sms = on_grid_sms
 
     if fix_mass_default:
         # Index i is inside the window exactly when grid[i] < mass_default: drop
