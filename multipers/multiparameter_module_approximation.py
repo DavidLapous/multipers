@@ -852,7 +852,7 @@ def module_approximation(
     Output
     ------
     PyModule
-        MMA module approximation object matching the input dtype.
+        MMA module in the approximation coordinate dtype (physical after ordinary unsqueeze).
 
     References
     ----------
@@ -912,12 +912,13 @@ def module_approximation(
                 np.max([m.box[1] for m in non_empty_modules], axis=0),
             ]
         )
-        if constructor is None:
-            raise ValueError(f"Unsupported module dtype {dtype} for module merge.")
-        mod = constructor()
+        # Squeezed inputs are approximated after a physical unsqueeze: merge into
+        # the approximation's module type, not the input storage dtype.
+        mod = type(non_empty_modules[0])()
         mod.box = box
-        for i, m in enumerate(modules):
-            mod.merge(m, input[i].minpres_degree)
+        for slicer, m in zip(input, modules):
+            if len(m):
+                mod.merge(m, slicer.minpres_degree)
         return mod
 
     if len(input) == 0:
