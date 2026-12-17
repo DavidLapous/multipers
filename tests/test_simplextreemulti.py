@@ -401,6 +401,41 @@ def test_simplextree_to_scc_matches_slicer_export(builder, tmp_path):
     assert st_path.read_text() == slicer_path.read_text()
 
 
+def test_ops_normalize_simplextree_preserves_type_in_place():
+    st = mp.SimplexTreeMulti(num_parameters=2, dtype=np.float32)
+    st.insert([0], [2.0, 4.0])
+    st.insert([1], [4.0, 8.0])
+    st.insert([0, 1], [6.0, 12.0])
+
+    normalized = mp.ops.normalize(st, box=np.array([[0.0, 0.0], [10.0, 20.0]]))
+
+    assert normalized is st
+    assert type(normalized) is type(st)
+    assert np.dtype(normalized.dtype) == np.dtype(np.float32)
+    assert np.allclose(normalized[[0]], [0.2, 0.2])
+    assert np.allclose(normalized[[1]], [0.4, 0.4])
+    assert np.allclose(normalized[[0, 1]], [0.6, 0.6])
+
+
+def test_ops_normalize_squeezed_simplextree_normalizes_grid_only():
+    st = mp.SimplexTreeMulti(num_parameters=2, dtype=np.float64)
+    st.insert([0], [2.0, 4.0])
+    st.insert([1], [4.0, 8.0])
+    st.insert([0, 1], [6.0, 12.0])
+    squeezed = st.grid_squeeze()
+
+    normalized = mp.ops.normalize(squeezed)
+
+    assert normalized is squeezed
+    assert normalized.is_squeezed
+    assert type(normalized) is type(squeezed)
+    assert np.allclose(normalized.filtration_grid[0], [0.0, 0.5, 1.0])
+    assert np.allclose(normalized.filtration_grid[1], [0.0, 0.5, 1.0])
+    assert np.allclose(normalized.unsqueeze()[[0]], [0.0, 0.0])
+    assert np.allclose(normalized.unsqueeze()[[1]], [0.5, 0.5])
+    assert np.allclose(normalized.unsqueeze()[[0, 1]], [1.0, 1.0])
+
+
 @pytest.mark.skipif(
     not has_kcritical,
     reason="kcritical simplextree not compiled, skipping this test",
@@ -424,6 +459,27 @@ def test_kcritical_simplextree_to_scc_matches_slicer_export(tmp_path):
     )
 
     assert st_path.read_text() == slicer_path.read_text()
+
+
+@pytest.mark.skipif(
+    not has_kcritical,
+    reason="kcritical simplextree not compiled, skipping this test",
+)
+def test_ops_normalize_kcritical_simplextree():
+    st = mp.SimplexTreeMulti(num_parameters=2, kcritical=True, dtype=np.float64)
+    st.insert([0], [[2.0, 12.0], [6.0, 4.0]])
+    st.insert([1], [[4.0, 8.0]])
+    st.insert([2], [[10.0, 20.0]])
+
+    normalized = mp.ops.normalize(st)
+
+    assert normalized is st
+    assert type(normalized) is type(st)
+    assert np.allclose(
+        np.asarray(normalized[[0]], dtype=np.float64), [[0.0, 0.5], [0.5, 0.0]]
+    )
+    assert np.allclose(np.asarray(normalized[[1]], dtype=np.float64), [[0.25, 0.25]])
+    assert np.allclose(np.asarray(normalized[[2]], dtype=np.float64), [[1.0, 1.0]])
 
 
 @pytest.mark.skipif(
