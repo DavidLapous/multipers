@@ -28,6 +28,7 @@ def fibered_barcode(
     *,
     degree: Optional[int] = None,
     min_persistence: float = 0.0,
+    full: bool = False,
     **kwargs,
 ):
     """Compute the barcode of one affine-line restriction.
@@ -50,6 +51,10 @@ def fibered_barcode(
     min_persistence : float, default=0.0
         Keep only bars with strict persistence larger than this value.  The
         default removes zero-length bars; pass a negative value to keep them.
+        Persistence is measured in the line parameter.
+    full : bool, default=False
+        Return each kept bar as its birth and death points, of shape
+        ``(2, num_parameters)``, instead of line parameters.
     ``**kwargs`` : object
         Forwarded to ``persistence_on_line``.
 
@@ -71,12 +76,14 @@ def fibered_barcode(
     barcode = _as_slicer(filtered_complex).persistence_on_line(
         basepoint,
         direction=direction,
+        full=full,
+        min_persistence=min_persistence,
         **kwargs,
     )
     if degree is None:
-        return _filter_barcodes_by_persistence(barcode, min_persistence)
+        return barcode
     degree = int(degree)
-    return _filter_barcode_by_persistence(barcode[degree], min_persistence)
+    return barcode[degree]
 
 
 def fibered_barcodes(
@@ -86,6 +93,7 @@ def fibered_barcodes(
     *,
     degree: Optional[int] = None,
     min_persistence: float = 0.0,
+    full: bool = False,
     **kwargs,
 ):
     """Compute barcodes of several affine-line restrictions.
@@ -104,6 +112,10 @@ def fibered_barcodes(
     min_persistence : float, default=0.0
         Keep only bars with strict persistence larger than this value.  The
         default removes zero-length bars; pass a negative value to keep them.
+        Persistence is measured in the line parameter.
+    full : bool, default=False
+        Return each kept bar as its birth and death points, of shape
+        ``(2, num_parameters)``, instead of line parameters.
     ``**kwargs`` : object
         Forwarded to ``persistence_on_lines``.
 
@@ -129,33 +141,14 @@ def fibered_barcodes(
     barcodes = _as_slicer(filtered_complex).persistence_on_lines(
         basepoints,
         directions=directions,
+        full=full,
+        min_persistence=min_persistence,
         **kwargs,
     )
     if degree is None:
-        return tuple(
-            _filter_barcodes_by_persistence(barcode, min_persistence)
-            for barcode in barcodes
-        )
+        return barcodes
     degree = int(degree)
-    return tuple(
-        _filter_barcode_by_persistence(barcode[degree], min_persistence)
-        for barcode in barcodes
-    )
-
-
-def _filter_barcode_by_persistence(barcode, min_persistence: float):
-    api = api_from_tensor(barcode)
-    bars = api.reshape(api.astensor(barcode), (-1, 2))
-    if api.size(bars) == 0:
-        return bars
-    persistence = bars[:, 1] - bars[:, 0]
-    return bars[persistence > float(min_persistence)]
-
-
-def _filter_barcodes_by_persistence(barcodes, min_persistence: float):
-    return tuple(
-        _filter_barcode_by_persistence(barcode, min_persistence) for barcode in barcodes
-    )
+    return tuple(barcode[degree] for barcode in barcodes)
 
 
 def hilbert_function(

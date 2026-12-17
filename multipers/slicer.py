@@ -325,11 +325,20 @@ def _get_barcode(self):
     return self._get_barcode_raw(scalar)
 
 
-def _current_bc(self, keep_inf=True, full=False, basepoint=None, direction=None):
+def _persistent_bars(barcode, min_persistence):
+    """Bars of each degree whose line persistence, death minus birth, strictly exceeds `min_persistence`."""
+    return tuple(bars[bars[:, 1] - bars[:, 0] > min_persistence] for bars in barcode)
+
+
+def _current_bc(
+    self, keep_inf=True, full=False, basepoint=None, direction=None, min_persistence=None
+):
     # Keep the barcode's own dtype: a line push on integer grades reads real times.
     bcs = tuple(np.asarray(stuff) for stuff in self.get_barcode())
     if not keep_inf:
         bcs = tuple(stuff[stuff[:, 1] < npapi.inf_value(stuff)] for stuff in bcs)
+    if min_persistence is not None:
+        bcs = _persistent_bars(bcs, min_persistence)
     if full:
         bcs = _bc_to_full(bcs, basepoint, direction)
     return bcs
@@ -342,6 +351,7 @@ def _pers_on_line(
     keep_inf=True,
     full=False,
     ignore_infinite_filtration_values=True,
+    min_persistence=None,
 ):
     self.push_to_line(basepoint, direction)
     self.initialize_persistence_computation(ignore_infinite_filtration_values)
@@ -351,6 +361,7 @@ def _pers_on_line(
         full=full,
         basepoint=basepoint,
         direction=direction,
+        min_persistence=min_persistence,
     )
 
 
@@ -406,6 +417,7 @@ def _coordinate_persistence_on_lines(
     directions,
     api,
     keep_inf,
+    min_persistence,
     full,
     ignore_infinite_filtration_values,
     dtype=None,
@@ -447,6 +459,8 @@ def _coordinate_persistence_on_lines(
         )
         for barcode, line_values, line_coordinates in zip(coord_barcodes, fil, coords)
     )
+    if min_persistence is not None:
+        out = tuple(_persistent_bars(barcode, min_persistence) for barcode in out)
     if full:
         out = _bc_to_full(out, basepoints, directions, api=api)
     return out
@@ -460,6 +474,7 @@ def _coordinate_persistence_on_kcritical_lines(
     directions,
     api,
     keep_inf,
+    min_persistence,
     full,
     ignore_infinite_filtration_values,
     dtype=None,
@@ -493,6 +508,8 @@ def _coordinate_persistence_on_kcritical_lines(
         )
         for barcode, line_values, line_coordinates in zip(coord_barcodes, fil, coords)
     )
+    if min_persistence is not None:
+        out = tuple(_persistent_bars(barcode, min_persistence) for barcode in out)
     if full:
         out = _bc_to_full(out, basepoints, directions, api=api)
     return out
@@ -507,8 +524,11 @@ def _persistence_on_lines(
     ignore_infinite_filtration_values=True,
     api=None,
     *,
+    min_persistence=None,
     _single_input=False,
 ):
+    if min_persistence is not None:
+        min_persistence = float(min_persistence)
     if self.is_squeezed:
         if api is None:
             api = api_from_tensors(basepoints, *self.filtration_grid)
@@ -534,6 +554,7 @@ def _persistence_on_lines(
                 directions,
                 api,
                 keep_inf,
+                min_persistence,
                 full,
                 ignore_infinite_filtration_values,
                 dtype,
@@ -545,6 +566,7 @@ def _persistence_on_lines(
             directions,
             api,
             keep_inf,
+            min_persistence,
             full,
             ignore_infinite_filtration_values,
             dtype,
@@ -580,6 +602,8 @@ def _persistence_on_lines(
                 tuple(stuff[stuff[:, 1] < inf_value] for stuff in barcode)
                 for barcode in out
             )
+        if min_persistence is not None:
+            out = tuple(_persistent_bars(barcode, min_persistence) for barcode in out)
         if full:
             out = _bc_to_full(out, basepoints, directions)
         return out
@@ -611,6 +635,7 @@ def _persistence_on_lines(
                     keep_inf=keep_inf,
                     full=full,
                     ignore_infinite_filtration_values=ignore_infinite_filtration_values,
+                    min_persistence=min_persistence,
                 )
             )
         else:
@@ -623,6 +648,7 @@ def _persistence_on_lines(
                     full=full,
                     basepoint=bp,
                     direction=direction,
+                    min_persistence=min_persistence,
                 )
             )
     return tuple(out)
@@ -636,6 +662,8 @@ def _persistence_on_line(
     full=False,
     ignore_infinite_filtration_values=True,
     api=None,
+    *,
+    min_persistence=None,
 ):
     out = _persistence_on_lines(
         self,
@@ -645,6 +673,7 @@ def _persistence_on_line(
         full=full,
         ignore_infinite_filtration_values=ignore_infinite_filtration_values,
         api=api,
+        min_persistence=min_persistence,
         _single_input=True,
     )
     if api is None:
