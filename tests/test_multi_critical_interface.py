@@ -50,6 +50,25 @@ def _small_core_delaunay_slicer():
     return mp.Slicer(st)
 
 
+def test_one_criticalify_resolves_general_h0_relation():
+    slicer_type = mp.Slicer(return_type_only=True, kcritical=True, dtype=np.float64)
+    source = slicer_type(
+        [[], [0]],
+        np.array([0, 1], dtype=np.int32),
+        np.array([[[0.0, 0.0]], [[1.0, 1.0]]]),
+    )
+
+    result = _run_or_skip(
+        lambda: mp.ops.one_criticalify(source, degree=0, force_resolution=True)
+    )
+
+    assert result.is_minres
+    assert result.minpres_degree == 0
+    np.testing.assert_array_equal(result.get_dimensions(), [0, 1])
+    np.testing.assert_array_equal(result.get_filtrations(), [[0.0, 0.0], [1.0, 1.0]])
+    assert [boundary.tolist() for boundary in result.get_boundaries()] == [[], [0]]
+
+
 def test_one_criticalify_core_delaunay_random_points_regression():
     np.random.seed(0)
     points = np.random.uniform(size=(200, 2))
@@ -130,6 +149,17 @@ def test_one_criticalify_keeps_input_dimensions_small(small_slicer):
     assert np.array_equal(np.unique(slicer.get_dimensions()), input_dims)
     assert np.all(np.isin(input_dims, out_dims))
     assert kind in {"core_delaunay", "degree_rips"}
+
+
+def test_one_criticalify_verbose_false_silences_backend_output(small_slicer, capfd):
+    _, slicer = small_slicer
+
+    capfd.readouterr()
+    _run_or_skip(lambda: mp.ops.one_criticalify(slicer, verbose=False))
+    captured = capfd.readouterr()
+
+    assert captured.out == ""
+    assert captured.err == ""
 
 
 def test_one_criticalify_degree_force_resolution_profiles_small(small_slicer):
