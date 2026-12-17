@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 import multipers as mp
+import multipers.array_api as mpa
 import multipers.grids as mpg
 import contextlib
 
@@ -106,6 +107,37 @@ def test_sanity_numpy():
             f = _s.filtration_grid[0]
             if strat not in ["exact", "precomputed"]:
                 assert len(f) <= 10, f"invalid resolution for {strat=}"
+
+
+def test_array_api_asnumpy_contiguous_flag():
+    x = np.arange(12, dtype=np.float64).reshape(3, 4).T
+    assert not x.flags["C_CONTIGUOUS"]
+
+    out = mpa.to_numpy(x, contiguous=True)
+
+    assert out.flags["C_CONTIGUOUS"]
+    assert np.array_equal(out, x)
+
+
+@pytest.mark.parametrize(
+    ("bounding_box", "values"),
+    [
+        (mpg.compute_bounding_box, np.array([[1.0, 5.0], [-2.0, 8.0]])),
+        (
+            mpg.compute_bounding_box_from_iterable,
+            [np.array([[1.0, 5.0], [-2.0, 8.0]])],
+        ),
+    ],
+)
+def test_bounding_box_relative_inflation(bounding_box, values):
+
+    assert np.allclose(
+        bounding_box(values, inflate=0.1, relative=True),
+        [[0.6, -3.0], [5.4, 9.0]],
+    )
+    assert np.allclose(
+        bounding_box(values, inflate=0.1), [[0.9, -2.1], [5.1, 8.1]]
+    )
 
 
 @pytest.mark.skipif(torch is None, reason="Torch not installed.")
