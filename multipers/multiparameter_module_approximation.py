@@ -171,9 +171,12 @@ def _module_raw_barcodes_to_full(raw_barcodes, basepoints, directions):
 
         key = (bars.shape[0], split_indices.tobytes())
         if key not in line_indices_by_dim:
-            split_indices_int = split_indices.astype(np.intp, copy=False)
-            counts = np.diff(np.concatenate(([0], split_indices_int, [bars.shape[0]])))
-            line_indices_by_dim[key] = np.repeat(np.arange(basepoints.shape[0]), counts)
+            lines = np.arange(basepoints.shape[0])
+            if len(lines):
+                split_indices_int = split_indices.astype(np.intp, copy=False)
+                counts = np.diff(np.concatenate(([0], split_indices_int, [bars.shape[0]])))
+                lines = np.repeat(lines, counts)
+            line_indices_by_dim[key] = lines
         line_indices = line_indices_by_dim[key]
         out.append(
             (
@@ -474,6 +477,8 @@ def _module_barcodes(
             out.append(bars[0].reshape((-1,) + bars.shape[2:]) if squeeze else bars)
         elif squeeze:
             out.append(bars)
+        elif len(basepoints) == 0:
+            out.append(())
         else:
             out.append(tuple(np.split(bars, np.asarray(split_indices, dtype=np.intp))))
     return tuple(out)
