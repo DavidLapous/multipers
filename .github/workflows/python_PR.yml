@@ -140,7 +140,7 @@ jobs:
         micromamba create -n build python=${{matrix.python-version}} pip wheel 'gudhi>=3.13' 'numpy>=2' pot pytest scikit-learn matplotlib joblib tqdm scipy tbb tbb-devel libboost libboost-devel python-build scikit-build-core llvm-openmp llvm cgal-cpp gmp mpfr eigen cmake c-compiler cxx-compiler clang clangxx ninja nanobind -c conda-forge
         micromamba activate build
 
-        pip install pykeops filtration-domination --upgrade
+        pip install filtration-domination --upgrade
 
     - name: tree
       if: ${{ matrix.os != 'windows-latest' }}
@@ -343,12 +343,47 @@ jobs:
           echo "Skipping pytest because gudhi pip wheel is unavailable for this Python version."
         else
           micromamba activate test
-          if [ "$RUNNER_OS" == "macOS" ]; then
-              # pykeops workaround
-              brew install llvm libomp
-              export CXX=$(brew --prefix llvm)/bin/clang++
-          fi
-
           cd repo
           PYTHONPATH="" python -s -m pytest -rv tests --timeout=120 --timeout-method=thread
         fi
+
+    - name: Check PyKeOps extra (ubuntu-latest, Python 3.13)
+      if: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13' }}
+      shell: bash -el {0}
+      run: |
+        micromamba activate test
+        wheel=$(echo "$GITHUB_WORKSPACE"/dist/multipers-*.whl)
+        # run outside the source tree so the *installed* package is used
+        cd "$(mktemp -d)"
+        python -s -c 'from importlib.util import find_spec; assert find_spec("pykeops") is None'
+        pip install "$wheel[keops]"
+        export KEOPS_CACHE_FOLDER="$(mktemp -d)"
+        python -s - <<'PY'
+        import os
+        import sysconfig
+        from pathlib import Path
+
+        import numpy as np
+        import pykeops
+        import multipers
+        import multipers.array_api.numpy as npapi
+        from multipers.filtrations.density import KDE
+
+        site = Path(sysconfig.get_paths()["platlib"]).resolve()
+        assert Path(multipers.__file__).resolve().is_relative_to(site), multipers.__file__
+        build = Path(pykeops.get_build_folder()).resolve()
+        assert build.is_relative_to(Path(os.environ["KEOPS_CACHE_FOLDER"]).resolve()), build
+
+        def jit_modules():
+            return set(build.glob("pykeops_cpp_*" + sysconfig.get_config_var("EXT_SUFFIX")))
+
+        rng = np.random.default_rng(0)
+        X, Y = rng.normal(size=(300, 3)), rng.normal(size=(200, 3))
+        kde = KDE(bandwidth=0.8, implementation="pykeops", api=npapi).fit(X)
+        compiled = jit_modules()  # fit() only compiles the KeOps availability probe
+        got = kde.score_samples(Y)
+        assert jit_modules() > compiled, "Gaussian KDE was not JIT-compiled by KeOps"
+        ref = KDE(bandwidth=0.8, implementation="dense", api=npapi).fit(X).score_samples(Y)
+        np.testing.assert_allclose(got, ref, rtol=1e-10, atol=1e-12)
+        print(f"pykeops {pykeops.__version__}: Gaussian KDE matches dense")
+        PY

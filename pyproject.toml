@@ -19,7 +19,6 @@ dependencies = [
   #`pytest multipers`
   "scikit-learn",
   "filtration-domination",
-  "pykeops",
   "pot"
 ]
 requires-python = ">=3.10"
@@ -44,6 +43,9 @@ classifiers = [
   "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 keywords = ["TDA", "Persistence", "Multiparameter", "sklearn", "autodiff"]
+
+[project.optional-dependencies]
+keops = ["pykeops"]
 
 
 
