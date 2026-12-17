@@ -95,28 +95,26 @@ inline pa_degree to_pa_degree(const filtration_type& filtration, Gudhi::multi_pe
   return {checked_provider_double(filtration(0, 0), encoding), checked_provider_double(filtration(0, 1), encoding)};
 }
 
-template <typename Boundary>
-inline std::vector<pa_index> local_boundary(const Boundary& boundary,
-                                            std::size_t row_begin,
-                                            std::size_t row_end,
-                                            std::size_t column) {
-  std::vector<pa_index> out;
-  out.reserve(boundary.size());
-  for (const auto raw_idx : boundary) {
-    if (raw_idx < 0) {
-      throw std::invalid_argument("Persistence-Algebra bridge received a negative boundary index.");
-    }
-    const auto idx = static_cast<std::size_t>(raw_idx);
+// Published Slicer boundaries are strictly increasing (sorted and reduced over F2); subtracting row_begin from faces
+// checked to lie in [row_begin, row_end) keeps every column sorted and duplicate-free.
+template <typename Boundary, typename Column>
+inline void local_boundary(const Boundary& boundary,
+                           std::size_t row_begin,
+                           std::size_t row_end,
+                           std::size_t column,
+                           Column& out) {
+  out.resize(boundary.size());
+  auto entry = out.begin();
+  for (const auto face : boundary) {
+    const auto idx = static_cast<std::size_t>(face);
     if (idx < row_begin || idx >= row_end) {
       throw std::invalid_argument(
           "Persistence-Algebra bridge received a boundary index outside the previous dimension "
           "block at column " +
           std::to_string(column) + ".");
     }
-    out.push_back(static_cast<pa_index>(idx - row_begin));
+    *entry++ = static_cast<pa_index>(idx - row_begin);
   }
-  std::sort(out.begin(), out.end());
-  return out;
 }
 
 inline pa_matrix build_boundary_matrix(const Gudhi::multi_persistence::Slicer& slicer, int col_dimension) {
@@ -127,23 +125,17 @@ inline pa_matrix build_boundary_matrix(const Gudhi::multi_persistence::Slicer& s
   const std::size_t col_begin = row_end;
   const std::size_t col_end = first_index_of_dimension(dimensions, col_dimension + 1);
   return dispatch_slicer_grades(slicer, [&]<typename T>(const auto& filtrations) {
-    graded_linalg::array<pa_index> data(col_end - col_begin);
-    std::vector<pa_degree> col_degrees;
-    std::vector<pa_degree> row_degrees;
-    col_degrees.reserve(col_end - col_begin);
-    row_degrees.reserve(row_end - row_begin);
+    pa_matrix matrix(static_cast<pa_index>(col_end - col_begin), static_cast<pa_index>(row_end - row_begin));
+    matrix.resize_data(col_end - col_begin);
     for (std::size_t i = row_begin; i < row_end; ++i) {
-      row_degrees.push_back(to_pa_degree(filtrations[i], encoding));
+      matrix.row_degrees[i - row_begin] = to_pa_degree(filtrations[i], encoding);
     }
     for (std::size_t i = col_begin; i < col_end; ++i) {
-      data[i - col_begin] = local_boundary(slicer.get_boundary(i), row_begin, row_end, i - col_begin);
-      col_degrees.push_back(to_pa_degree(filtrations[i], encoding));
+      const std::size_t col = i - col_begin;
+      matrix.edit_col(static_cast<pa_index>(col),
+                      [&](auto& column) { local_boundary(slicer.get_boundary(i), row_begin, row_end, col, column); });
+      matrix.col_degrees[col] = to_pa_degree(filtrations[i], encoding);
     }
-    pa_matrix matrix(static_cast<pa_index>(col_end - col_begin),
-                     static_cast<pa_index>(row_end - row_begin),
-                     std::move(col_degrees),
-                     std::move(row_degrees));
-    matrix.assign_data(data);
     return matrix;
   });
 }

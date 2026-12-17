@@ -88,6 +88,26 @@ def test_aida_without_sorting_rejects_inputs_without_one_compatible_order(relati
 
 
 @needs_aida
+@pytest.mark.parametrize("sort", [False, True])
+def test_aida_relation_uses_degree_local_rows(sort):
+    # Cell 0 has lower degree, so global cell 1 is row 0 of the presentation.
+    source = _presentation(
+        [[], [], [], [], [1]],
+        [0, 1, 1, 1, 2],
+        [[0.0, 0.0], [0.0, 0.0], [0.0, 2.0], [2.0, 0.0], [3.0, 3.0]],
+        degree=1,
+    )
+    killed_births = [
+        tuple(s.get_filtrations()[row])
+        for s in mp.ops.aida(source, sort=sort)
+        for dimension, boundary in zip(s.get_dimensions(), s.get_boundaries())
+        if dimension == 2
+        for row in boundary
+    ]
+    assert killed_births == [(0.0, 0.0)]
+
+
+@needs_aida
 def test_aida_squeezed_summands_keep_physical_grades():
     source = _presentation(BOUNDARIES, DIMENSIONS, LEX_GENERATORS + [[0.25, 1.0], [1.0, 0.25]], degree=1)
     summands = mp.ops.aida(source.grid_squeeze())

@@ -21,7 +21,7 @@ using namespace nb::literals;
 #if !MULTIPERS_DISABLE_AIDA_INTERFACE
 namespace mpaida {
 
-multipers::nanobind_helpers::BifiltrationMinpresDegreeBlock build_input_from_slicer(const nb::object& target) {
+int minpres_degree_of(const nb::object& target) {
   const int degree = nb::cast<int>(target.attr("minpres_degree"));
   if (degree < 0) {
     throw std::runtime_error("AIDA takes a minimal presentation as an input.");
@@ -29,7 +29,7 @@ multipers::nanobind_helpers::BifiltrationMinpresDegreeBlock build_input_from_sli
   if (multipers::nanobind_helpers::cast_slicer(target)->get_number_of_parameters() != 2) {
     throw std::runtime_error("AIDA is only compatible with 2-parameter minimal presentations.");
   }
-  return multipers::nanobind_helpers::extract_bifiltration_minpres_degree_block(target, degree);
+  return degree;
 }
 
 template <typename Summand>
@@ -96,20 +96,21 @@ NB_MODULE(_aida_interface, m) {
           target = nb::cast(std::move(permuted));
           multipers::nanobind_helpers::copy_slicer_python_state(s, target);
         }
-        auto prepared = mpaida::build_input_from_slicer(target);
+        const int degree = mpaida::minpres_degree_of(target);
+        const nb::object filtration_grid =
+            nb::hasattr(target, "filtration_grid") ? nb::object(target.attr("filtration_grid")) : nb::none();
+        const bool is_squeezed = multipers::nanobind_helpers::has_nonempty_filtration_grid(filtration_grid);
 
         aida::AIDA_functor<> functor;
         functor.config.show_info = verbose;
         functor.config.sort_output = false;
         functor.config.sort = sort;
         functor.config.progress = progress;
-        auto output = multipers::decompose_aida(
-            functor, prepared.relation_grades, prepared.row_grades, prepared.relation_boundaries);
+        auto output = multipers::decompose_aida(functor, *multipers::nanobind_helpers::cast_slicer(target), degree);
 
         nb::list out;
         for (const auto& summand : output) {
-          nb::object slicer = mpaida::summand_to_slicer(
-              target, summand, prepared.degree, prepared.is_squeezed, prepared.filtration_grid);
+          nb::object slicer = mpaida::summand_to_slicer(target, summand, degree, is_squeezed, filtration_grid);
           out.append(slicer);
         }
         return out;

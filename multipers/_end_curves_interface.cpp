@@ -15,7 +15,6 @@
 
 #if !MULTIPERS_DISABLE_AIDA_INTERFACE
 #include "ext_interface/persistence_algebra_interface.hpp"
-#include "ext_interface/nanobind_registry_runtime.hpp"
 #include "gudhi/Persistence_provider_interface.h"
 #endif
 
@@ -160,14 +159,12 @@ inline void append_curve(index_curves& out, index_curve curve, bool sort) {
 }
 
 inline auto aida_decomposition(const Slicer& slicer, int degree, bool aida_sort, bool verbose, bool progress) {
-  auto prepared = multipers::nanobind_helpers::extract_bifiltration_minpres_degree_block(slicer, degree);
   aida::AIDA_functor<> functor;
   functor.config.show_info = verbose;
   functor.config.sort_output = false;
   functor.config.sort = aida_sort;
   functor.config.progress = progress;
-  return multipers::decompose_aida(
-      functor, prepared.relation_grades, prepared.row_grades, prepared.relation_boundaries);
+  return multipers::decompose_aida(functor, slicer, degree);
 }
 
 inline index_curves birth_curve_indices(const Slicer& slicer,
