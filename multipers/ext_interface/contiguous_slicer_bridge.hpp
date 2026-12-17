@@ -172,6 +172,61 @@ struct packed_morphism_columns {
   std::size_t indices_size = 0;
 };
 
+// Final owned buffers of a bigraded provider output, with values appended in provider order: the rows of d1 at
+// `degree` (empty boundaries), the columns of d1 at degree + 1 and, if given, the columns of d2 at degree + 2, whose
+// rows are the columns of d1. Grades stay writable until publish(); from_owned sorts each boundary and cancels
+// repeated faces over F2.
+struct packed_bigraded_output {
+  Gudhi::multi_persistence::Packed_topology topology;
+  std::vector<double> grades;
+
+  template <typename Matrix>
+  explicit packed_bigraded_output(const Matrix& d1, int degree, const Matrix* d2 = nullptr) {
+    const auto entries = [](const Matrix& matrix) {
+      std::size_t total = 0;
+      for (decltype(matrix.get_num_cols()) col = 0; col < matrix.get_num_cols(); ++col)
+        total += matrix.column(col).size();
+      return total;
+    };
+    const std::size_t count = d1.row_degrees.size() + d1.get_num_cols() + (d2 ? d2->get_num_cols() : 0);
+    topology.boundary_offsets.reserve(count + 1);
+    topology.boundary_offsets.push_back(0);
+    topology.boundary_indices.reserve(entries(d1) + (d2 ? entries(*d2) : 0));
+    topology.dimensions.reserve(count);
+    grades.reserve(2 * count);
+    for (const auto& grade : d1.row_degrees) append(grade, degree);
+    append_columns(d1, degree + 1, 0);
+    if (d2) append_columns(*d2, degree + 2, static_cast<Gudhi::multi_persistence::Cell_id>(d1.get_num_rows()));
+  }
+
+  Gudhi::multi_persistence::Multi_parameter_filtered_complex publish() && {
+    Gudhi::multi_persistence::Packed_grades packed;  // Float64, Physical and one-critical by default.
+    packed.cell_count = topology.dimensions.size();
+    packed.num_parameters = packed.cell_count ? 2 : 0;
+    packed.physical_values = std::move(grades);
+    return Gudhi::multi_persistence::Multi_parameter_filtered_complex::from_owned(std::move(topology),
+                                                                                  std::move(packed));
+  }
+
+ private:
+  template <typename Grade>
+  void append(const Grade& grade, int dimension) {
+    grades.push_back(grade[0]);
+    grades.push_back(grade[1]);
+    topology.dimensions.push_back(dimension);
+    topology.boundary_offsets.push_back(topology.boundary_indices.size());
+  }
+
+  template <typename Matrix>
+  void append_columns(const Matrix& matrix, int dimension, Gudhi::multi_persistence::Cell_id row_shift) {
+    for (decltype(matrix.get_num_cols()) col = 0; col < matrix.get_num_cols(); ++col) {
+      for (const auto row : matrix.column(col))
+        topology.boundary_indices.push_back(static_cast<Gudhi::multi_persistence::Cell_id>(row) + row_shift);
+      append(matrix.col_degrees[col], dimension);
+    }
+  }
+};
+
 template <typename T>
 inline Gudhi::multi_persistence::Multi_parameter_filtered_complex build_contiguous_slicer_from_owned_output(
     const std::vector<T>& filtration_values,

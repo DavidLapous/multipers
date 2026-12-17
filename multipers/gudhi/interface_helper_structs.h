@@ -498,19 +498,20 @@ struct Compacted_squeezed_filtration_grid {
     return usedCoordinates;
   }
 
+  // Interleaved (x, y) grades of a bifiltration.
   template <typename T>
-  static std::vector<std::vector<Index>> collect_used_squeezed_coordinates(
-      const std::vector<std::pair<T, T>>& biFiltrationValues) {
+  static std::vector<std::vector<Index>> collect_used_squeezed_coordinates(const std::vector<T>& biFiltrationValues) {
     std::vector<std::vector<Index>> usedCoordinates(2);
     {
       nanobind::gil_scoped_release release;
-      usedCoordinates[0].reserve(biFiltrationValues.size());
-      usedCoordinates[1].reserve(biFiltrationValues.size());
-      for (const auto& degree : biFiltrationValues) {
+      const std::size_t numGrades = biFiltrationValues.size() / 2;
+      usedCoordinates[0].reserve(numGrades);
+      usedCoordinates[1].reserve(numGrades);
+      for (std::size_t i = 0; i < numGrades; ++i) {
         usedCoordinates[0].push_back(python::_cast_to_int<Index>(
-            degree.first, "Expected integer squeezed filtration coordinates for parameter 0."));
+            biFiltrationValues[2 * i], "Expected integer squeezed filtration coordinates for parameter 0."));
         usedCoordinates[1].push_back(python::_cast_to_int<Index>(
-            degree.second, "Expected integer squeezed filtration coordinates for parameter 1."));
+            biFiltrationValues[2 * i + 1], "Expected integer squeezed filtration coordinates for parameter 1."));
       }
     }
     return usedCoordinates;

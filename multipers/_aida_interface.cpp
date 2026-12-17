@@ -38,36 +38,20 @@ nb::object summand_to_slicer(nb::object target,
                              int degree,
                              bool is_squeezed,
                              const nb::object& filtration_grid) {
-  const std::size_t num_rows = summand.row_degrees.size();
-  std::vector<int> dimensions(num_rows + summand.col_degrees.size());
-  std::fill_n(dimensions.begin(), num_rows, degree);
-  std::fill(dimensions.begin() + static_cast<std::ptrdiff_t>(num_rows), dimensions.end(), degree + 1);
-
-  std::vector<std::vector<int>> boundaries(dimensions.size());
-  for (int i = 0; i < summand.get_num_cols(); ++i) {
-    const auto& column = summand.column(i);
-    boundaries[num_rows + static_cast<std::size_t>(i)].assign(column.begin(), column.end());
-  }
-
-  std::vector<std::pair<double, double>> filtration_values;
-  filtration_values.reserve(dimensions.size());
-  for (const auto& grade : summand.row_degrees) filtration_values.emplace_back(grade[0], grade[1]);
-  for (const auto& grade : summand.col_degrees) filtration_values.emplace_back(grade[0], grade[1]);
+  multipers::packed_bigraded_output output(summand, degree);
 
   nb::object compact_grid = nb::none();
   if (is_squeezed) {
     auto usedCoordinates =
         Gudhi::multi_persistence::detail::Compacted_squeezed_filtration_grid::collect_used_squeezed_coordinates(
-            filtration_values);
+            output.grades);
     Gudhi::multi_persistence::detail::Compacted_squeezed_filtration_grid compact(filtration_grid, usedCoordinates);
     compact_grid = compact.filtrationGrid;
-    for (auto& degree : filtration_values) {
-      degree.first = compact.remap_squeezed_coordinate(degree.first, 0);
-      degree.second = compact.remap_squeezed_coordinate(degree.second, 1);
-    }
+    for (std::size_t i = 0; i < output.grades.size(); ++i)
+      output.grades[i] = compact.remap_squeezed_coordinate(output.grades[i], i % 2);
   }
 
-  auto complex = multipers::build_contiguous_f64_slicer_from_output(filtration_values, boundaries, dimensions);
+  auto complex = std::move(output).publish();
 
   nb::object out = multipers::nanobind_helpers::build_slicer_object_from_complex(target, std::move(complex));
   out.attr("_pres_degree") = degree;
