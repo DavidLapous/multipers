@@ -40,6 +40,31 @@ Documentation and build instructions are available
 
 
 
+## Little example
+
+
+```python
+import matplotlib.pyplot as plt
+import multipers as mp
+
+points = mp.data.synthetic.three_annulus(3000, 3000)
+kde = mp.filtrations.density.KDE(bandwidth=0.15, return_log=True)
+codensity = -kde.fit(points).score_samples(points)
+
+bifiltration = mp.filtrations.DelaunayLowerstar(points, codensity)
+resolution = mp.ops.minimal_resolution(bifiltration, degree=1)
+module = mp.invariants.module_approximation(resolution)
+
+fig, (cloud, diagram) = plt.subplots(1, 2, figsize=(9, 4), layout="constrained")
+cloud.scatter(*points.T, c=-codensity, s=5)
+cloud.set_aspect(1)
+plt.sca(diagram)
+module.plot(degree=1)
+plt.show()
+```
+
+![Three noisy annuli colored by density (left), and their degree-1 module approximation over radius and codensity (right).](.github/assets/three-annuli.png)
+
 ## Features, and linked projects
 This library features a bunch of different functions and helpers. See below for a non-exhaustive list.
 <br>Filled box refers to implemented or interfaced code.
