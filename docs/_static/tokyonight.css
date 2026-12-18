@@ -145,3 +145,8 @@
 .rst-content :is(.highlight-python, .highlight-py, .highlight-ipython3, .highlight-ipython, .highlight-python3, .highlight-py3, .highlight-default) div.highlight:not(.cell_output *) :is(.o, .p-Delimiter) {
   color: #89ddff;
 }
+
+/* Let the documentation column fill the space beside the sidebar. */
+.wy-nav-content {
+  max-width: none;
+}
