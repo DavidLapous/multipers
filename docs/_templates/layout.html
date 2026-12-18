@@ -1,0 +1,10 @@
+{% extends "!layout.html" %}
+
+{% block sidebartitle %}
+  <div class="multipers-sidebar-title">
+    <a class="icon icon-home" href="{{ pathto(root_doc) }}">{{ project }}</a>
+    <a class="multipers-github" href="https://github.com/{{ github_user }}/{{ github_repo }}"
+       aria-label="Multipers on GitHub" title="Multipers on GitHub"><span class="fa fa-github" aria-hidden="true"></span> repo</a>
+  </div>
+  {% include "searchbox.html" %}
+{% endblock %}
