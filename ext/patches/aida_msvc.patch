@@ -4,7 +4,7 @@
  #include "aida_helpers.hpp"
 +#include <windows.h>
  
-@@ -17,5 +18,14 @@
+@@ -17,5 +18,15 @@
  std::string getExecutablePath() {
 -    char result[PATH_MAX];
 -    ssize_t count = readlink("/proc/self/exe", result, PATH_MAX);
@@ -20,15 +20,10 @@
 +    if (!length || length >= path.size())
 +        throw std::runtime_error("Cannot resolve the AIDA extension path");
 +    path.resize(length);
-+    return fs::path(path).string();
++    const auto utf8 = fs::path(path).u8string();
++    return {utf8.begin(), utf8.end()};
  }
-@@ -23,4 +33,3 @@
- std::string getExecutableDir() {
--    std::string execPath = getExecutablePath();
--    return execPath.substr(0, execPath.find_last_of("/\\"));
-+    return fs::path(getExecutablePath()).parent_path().string();
- }
-@@ -28,20 +37,3 @@
+@@ -28,20 +39,3 @@
  std::string findDecompositionsDir() {
 -    std::string this_file = __FILE__;
 -    std::string aida_source_dir = fs::path(this_file).parent_path().string();
@@ -48,8 +43,13 @@
 -                                 full_path_1 + "\n" + full_path_2 + "\n"
 -                                 "Ensure that the the executable is located in the AIDA folder or one level higher.");
 -    }
-+    return (fs::path(getExecutableDir()) / "lists_of_decompositions").string();
++    return getExecutableDir() + "/lists_of_decompositions";
  }
+@@ -52,3 +46,3 @@
+ 
+-    for (const auto& entry : fs::directory_iterator(directory)) {
++    for (const auto& entry : fs::directory_iterator(fs::u8path(directory))) {
+         if (entry.is_regular_file()) {
 --- a/ext/AIDA/src/config.cpp
 +++ b/ext/AIDA/src/config.cpp
 @@ -9,3 +9,2 @@

@@ -8,7 +8,6 @@ if(MULTIPERS_FEATURE_AIDA)
       ext/AIDA MULTIPERS_AIDA_PATCH_OVERLAY_ROOT
     )
     set(_aida_sources "${MULTIPERS_AIDA_PATCH_OVERLAY_ROOT}/ext/AIDA/src")
-    set_source_files_properties("${_aida_sources}/aida_helpers.cpp" "${_aida_sources}/config.cpp" PROPERTIES GENERATED TRUE)
     install(DIRECTORY "${CMAKE_SOURCE_DIR}/ext/AIDA/lists_of_decompositions" DESTINATION multipers
             FILES_MATCHING PATTERN "transitions_reduced_*.bin")
   endif()

@@ -9,7 +9,6 @@ if(MULTIPERS_FEATURE_SKYSCRAPER)
       SOURCE_ROOT "${MULTIPERS_SKYSCRAPER_SOURCE_DIR}"
     )
     set(_skyscraper_core "${MULTIPERS_SKYSCRAPER_PATCH_OVERLAY_ROOT}/ext/Skyscraper-Invariant/src/skyscraper_core.cpp")
-    set_source_files_properties("${_skyscraper_core}" PROPERTIES GENERATED TRUE)
   endif()
   add_library(
     multipers_skyscraper_core

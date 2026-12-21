@@ -101,6 +101,16 @@ function(multipers_add_generated_patch_overlay target_name library_name patch_pa
     set(OVERLAY_SOURCE_ROOT "${CMAKE_SOURCE_DIR}/${library_relative_root}")
   endif()
   set(_overlay_root "${CMAKE_BINARY_DIR}/patched_ext/${library_name}")
+  # Let Ninja rebuild objects in the same invocation that refreshes an MSVC
+  # overlay. Unlike generated patches, these patches exist at configure time.
+  foreach(_patch IN LISTS patch_paths)
+    if(_patch MATCHES "_msvc[.]patch$")
+      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_patch}")
+      file(STRINGS "${_patch}" _outputs REGEX "^[+][+][+] b/")
+      list(TRANSFORM _outputs REPLACE "^[+][+][+] b/" "${_overlay_root}/")
+      list(APPEND OVERLAY_BYPRODUCTS ${_outputs})
+    endif()
+  endforeach()
   set(_stamp_file "${_overlay_root}/${library_name}_runtime_logs.stamp")
   set(_depfile "${_stamp_file}.d")
   string(REPLACE ";" "::" _patch_paths_joined "${patch_paths}")
@@ -252,14 +262,15 @@ multipers_add_refresh_patch_target(multipers_refresh_2pac_homology_patch 2pac
 add_custom_target(multipers_generate_ext_patches)
 add_custom_target(
   multipers_check_ext_patches
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MPFREE_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_MPFREE_LOG_PATCH_FILE}"
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MPFREE_FEATURES_PATCH_FILE}" "${MULTIPERS_TRACKED_MPFREE_FEATURES_PATCH_FILE}"
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MUPHASA_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_MUPHASA_LOG_PATCH_FILE}"
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_FUNCTION_DELAUNAY_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_FUNCTION_DELAUNAY_LOG_PATCH_FILE}"
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MULTI_CRITICAL_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_MULTI_CRITICAL_LOG_PATCH_FILE}"
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MULTI_CRITICAL_FEATURES_PATCH_FILE}" "${MULTIPERS_TRACKED_MULTI_CRITICAL_FEATURES_PATCH_FILE}"
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_DEG_RIPS_OPTIMIZATION_PATCH_FILE}" "${MULTIPERS_TRACKED_DEG_RIPS_OPTIMIZATION_PATCH_FILE}"
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_2PAC_HOMOLOGY_PATCH_FILE}" "${MULTIPERS_TRACKED_2PAC_HOMOLOGY_PATCH_FILE}"
+  # Windows can generate CRLF patches from an LF source distribution.
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${MULTIPERS_MPFREE_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_MPFREE_LOG_PATCH_FILE}"
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${MULTIPERS_MPFREE_FEATURES_PATCH_FILE}" "${MULTIPERS_TRACKED_MPFREE_FEATURES_PATCH_FILE}"
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${MULTIPERS_MUPHASA_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_MUPHASA_LOG_PATCH_FILE}"
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${MULTIPERS_FUNCTION_DELAUNAY_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_FUNCTION_DELAUNAY_LOG_PATCH_FILE}"
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${MULTIPERS_MULTI_CRITICAL_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_MULTI_CRITICAL_LOG_PATCH_FILE}"
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${MULTIPERS_MULTI_CRITICAL_FEATURES_PATCH_FILE}" "${MULTIPERS_TRACKED_MULTI_CRITICAL_FEATURES_PATCH_FILE}"
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${MULTIPERS_DEG_RIPS_OPTIMIZATION_PATCH_FILE}" "${MULTIPERS_TRACKED_DEG_RIPS_OPTIMIZATION_PATCH_FILE}"
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${MULTIPERS_2PAC_HOMOLOGY_PATCH_FILE}" "${MULTIPERS_TRACKED_2PAC_HOMOLOGY_PATCH_FILE}"
   VERBATIM
 )
 set(_multipers_patch_targets
