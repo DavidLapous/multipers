@@ -34,6 +34,7 @@ extensions = [
     "sphinx.ext.duration",
     "sphinx.ext.autodoc",
     "sphinx.ext.autosummary",
+    "sphinx.ext.intersphinx",
     "myst_nb",
     "sphinxcontrib.bibtex",
     "python_highlighting",
@@ -49,6 +50,13 @@ html_static_path = ["_static"]
 html_css_files = ["tokyonight.css"]
 html_favicon = "icon.svg"
 autodoc_typehints = "description"
+intersphinx_mapping = {
+    "python": ("https://docs.python.org/3/", None),
+    "numpy": ("https://numpy.org/doc/stable/", None),
+    "scipy": ("https://docs.scipy.org/doc/scipy/", None),
+    "gudhi": ("https://gudhi.inria.fr/python/latest/", None),
+    "sklearn": ("https://scikit-learn.org/stable/", None),
+}
 
 
 # -- Notebooks
