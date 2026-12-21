@@ -31,6 +31,7 @@ def _config_only_ext_files(root: Path) -> set[str]:
         # Source builds generate build-local patch overlays from these tracked
         # inputs before compiling vendored backends.
         "ext/patches/generate_ext_patches.py",
+        "ext/patches/aida_lazy_decompositions.patch",
         "ext/patches/function_delaunay_runtime_logs.patch",
         "ext/patches/deg_rips_edge_copy_reducer.patch",
         "ext/patches/mpfree_features.patch",
@@ -39,15 +40,6 @@ def _config_only_ext_files(root: Path) -> set[str]:
         "ext/patches/multi_critical_features.patch",
         "ext/patches/multi_critical_runtime_logs.patch",
         "ext/patches/function_delaunay_supports.patch",
-        # AIDA loads these runtime tables; compiler dependencies do not list them.
-        "ext/AIDA/lists_of_decompositions/transitions_reduced_1.bin",
-        "ext/AIDA/lists_of_decompositions/transitions_reduced_2.bin",
-        "ext/AIDA/lists_of_decompositions/transitions_reduced_3.bin",
-        "ext/AIDA/lists_of_decompositions/transitions_reduced_4.bin",
-        "ext/AIDA/lists_of_decompositions/transitions_reduced_5.bin",
-        "ext/AIDA/lists_of_decompositions/transitions_reduced_6.bin",
-        "ext/AIDA/lists_of_decompositions/transitions_reduced_7.bin",
-        "ext/AIDA/lists_of_decompositions/transitions_reduced_8.bin",
     }
 
     overlay_source_dirs = (

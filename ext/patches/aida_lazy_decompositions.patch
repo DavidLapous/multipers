@@ -1,0 +1,71 @@
+--- a/ext/AIDA/src/aida_decompose.hpp
++++ b/ext/AIDA/src/aida_decompose.hpp
+@@ -34,6 +34,8 @@
+  * If in_place is given, A itself is block-diagonalised instead of returning blocks:
+  * every column of A ends up with entries only in the rows of its summand, and in_place
+  * lists the rows and columns of each summand. blocks stays empty.
++ * decompositions holds caller-provided tables for GF(2)^k at index k - 2. Dimensions it
++ * does not cover, up to max_generated_decomposition_dim, are generated on first use.
+  */
+ template<class Matrix, typename index = matrix_index_t<Matrix>>
+ void AIDA(Matrix& A, Block_list_t<Matrix>& blocks, vec<vec<transition>>& decompositions,
+--- a/ext/AIDA/src/aida_decompose_impl.hpp
++++ b/ext/AIDA/src/aida_decompose_impl.hpp
+@@ -431,7 +431,8 @@
+                             statistics.counter_naive_full_iteration++;
+                         }
+                         for(auto& merge : result){
+-                            if(merge.second.count() > 1){
++                            // Unsupported dimensions stay merged and have no count.
++                            if(merge.second.count() > 1 && merge.second.count() <= statistics.num_subspace_iterations.size()){
+                                 statistics.counter_extra_iterations += statistics.num_subspace_iterations[merge.second.count()-1];
+                             }
+                         }
+--- a/ext/AIDA/src/aida_functions.hpp
++++ b/ext/AIDA/src/aida_functions.hpp
+@@ -1414,6 +1414,13 @@
+         }
+     }
+ } // compute_touched_blocks
++
++// Larger k are unsupported unless the caller provides them: their decomposition stays partial.
++inline constexpr std::size_t max_generated_decomposition_dim = 8;
++
++// The decompositions of GF(2)^k for 2 <= k <= max_generated_decomposition_dim, generated on
++// first use and then shared read-only. Defined by the embedding build.
++const vec<transition>& generated_vector_space_decompositions(std::size_t k);
+ 
+ /**
+  * @brief Changes N to achieve a partial decomposition of (A_B | N) by recursively finding a decomposition into two components.
+@@ -1450,7 +1457,7 @@
+         result.emplace_back( make_pair(pierced_blocks, N_column_indices) );  
+         return result;
+     }
+-    if( k > vector_space_decompositions.size() + 1 ){
++    if( k > vector_space_decompositions.size() + 1 && k > max_generated_decomposition_dim ){
+         config.decomp_failure.emplace_back(batch_indices.begin(), batch_indices.end());
+         if(true){
+             std::cout << "  No vector space decompositions for the local (!) dimension " << k << 
+@@ -1464,7 +1471,10 @@
+     }
+ 
+     // Iterate over all decompositions of GF(2)^k into two subspaces.
+-    for(auto transition : vector_space_decompositions[k-2]){
++    // Caller-provided tables take precedence. Each transition is copied before its partition flips.
++    const vec<transition>& transitions = k <= vector_space_decompositions.size() + 1
++        ? vector_space_decompositions[k-2] : generated_vector_space_decompositions(k);
++    for(auto transition : transitions){
+         auto& basechange = transition.first;
+         auto& partition_indices = transition.second;
+         bitset indices_1 = glue(N_column_indices, partition_indices);
+--- a/ext/AIDA/src/aida_interface_impl.hpp
++++ b/ext/AIDA/src/aida_interface_impl.hpp
+@@ -59,8 +59,6 @@
+     GRLINA_DEBUG_CHECK(if (!A.compatibly_sorted)
+         throw std::invalid_argument("AIDA requires compatibly sorted rows and columns"));
+     const Column_batches_t<Index> batch_info(A);
+-    std::size_t k_max = batch_info.k_max;
+-    load_existing_decompositions(k_max);
+ 
+     if(config.show_info) {
+         std::cout << " Matrix has " << A.get_num_rows() << " rows and " << A.get_num_cols()

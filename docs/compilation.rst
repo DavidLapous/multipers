@@ -58,8 +58,8 @@ External patches
 
 MSVC builds also apply the ``*_msvc.patch`` files in ``ext/patches/`` for
 Muphasa, 2PAC, AIDA, Persistence-Algebra and Skyscraper. These changes apply to build
-directory copies of the vendored sources. Windows wheels with AIDA include its
-decomposition tables next to the extension.
+directory copies of the vendored sources. AIDA decomposition tables are generated
+on demand rather than bundled in the wheels or source distribution.
 
 For ``mpfree``, ``multi_critical``, and ``function_delaunay``, the build
 automatically applies generated runtime-log patch overlays from:

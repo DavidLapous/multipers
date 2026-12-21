@@ -601,6 +601,15 @@ def _multi_critical_from_slicer(
 
 
 def aida(s, sort=True, verbose=False, progress=False):
+    """
+    Decomposes a 2-parameter minimal presentation into indecomposable summands
+    with AIDA, returning one minimal-presentation slicer per summand.
+
+    When AIDA must split k relations at once, it searches the decompositions of
+    GF(2)^k. Multipers generates these on first use, for 2 <= k <= 8, and keeps
+    them in memory for the rest of the process. Larger k stay partially
+    decomposed, with a warning.
+    """
     from multipers import _aida_interface
 
     _aida_interface.require()
