@@ -32,8 +32,6 @@ pip install --pre multipers
 ```
 These releases typically include minor bug fixes or unstable new features.
 
-Windows support is experimental. Native MSVC builds now enable the same optional
-backends as Linux and macOS when their dependencies are available.
 <br>
 Documentation and build instructions are available
 [here](https://davidlapous.github.io/multipers/compilation.html).
