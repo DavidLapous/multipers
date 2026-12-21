@@ -1,23 +1,17 @@
 import multipers as mp
+import multipers._aida_interface as _aida_interface
 import multipers._mpfree_interface as _mpfree_interface
+import multipers.ops as mpo
 from joblib import Parallel, delayed
 from multipers.point_measure import add_sms
 from multipers.tests import random_st
 from multipers.tests import assert_sm
 import pytest
-import sys
-from typing import Any
 
 mpfree_flag = _mpfree_interface.available()
 pytestmark = pytest.mark.skipif(
-    sys.platform.startswith("win"),
-    reason="AIDA tests are skipped on Windows.",
+    not _aida_interface.available(), reason="AIDA backend unavailable."
 )
-
-if not sys.platform.startswith("win"):
-    import multipers.ops as mpo
-else:
-    mpo: Any = None
 
 
 def test_indecomposable():

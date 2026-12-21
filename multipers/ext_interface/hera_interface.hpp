@@ -66,6 +66,12 @@ double hera_wasserstein_distance(const PairContainer& left,
 
 #if !MULTIPERS_DISABLE_HERA_INTERFACE && __has_include(<hera/matching_distance.h>) && __has_include(<hera/bottleneck.h>) && __has_include(<hera/wasserstein.h>)
 #define MULTIPERS_HAS_HERA_INTERFACE 1
+#if defined(_MSC_VER)
+// Hera's bottleneck KD-tree uses the POSIX ssize_t for signed iterator offsets.
+namespace hera::bt::dnn {
+using ssize_t = std::ptrdiff_t;
+}
+#endif
 #include <hera/bottleneck.h>
 #include <hera/matching_distance.h>
 #include <hera/wasserstein.h>

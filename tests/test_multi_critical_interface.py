@@ -1,18 +1,18 @@
 import pickle
 import warnings
-import sys
 
 import multipers as mp
 import numpy as np
 import pytest
+from multipers import _multi_critical_interface
 from multipers.data import three_annulus
 from multipers.distances import matching_distance
 from multipers.filtrations import CoreDelaunay, DegreeRips
 from multipers.tests import assert_sm
 
 pytestmark = pytest.mark.skipif(
-    sys.platform.startswith("win"),
-    reason="multi_critical/ops is unavailable on Windows",
+    not _multi_critical_interface.available(),
+    reason="multi_critical interface unavailable in this build",
 )
 
 

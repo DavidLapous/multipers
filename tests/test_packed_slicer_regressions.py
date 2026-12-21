@@ -107,6 +107,19 @@ def test_minpres_default_selects_graph_for_multicritical_h0():
         slicer.minpres(degree=0, backend="mpfree")
 
 
+def test_muphasa_preserves_h0_on_lines():
+    from multipers import _muphasa_interface
+
+    if not _muphasa_interface.available():
+        pytest.skip("Muphasa backend unavailable")
+    source = mp.Slicer(_tree(np.float64))
+    result = source.minpres(degree=0, backend="muphasa", full_resolution=False)
+    for direction in ([1, 1], [1, 2], [2, 1]):
+        expected = source.persistence_on_line([0, 0], direction)[0]
+        actual = result.persistence_on_line([0, 0], direction)[0]
+        assert sorted(map(tuple, actual)) == sorted(map(tuple, expected))
+
+
 def test_graphcode_minimizes_general_presentations_with_mpfree():
     from multipers import _graphcode_interface
 

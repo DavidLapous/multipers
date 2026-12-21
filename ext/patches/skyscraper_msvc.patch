@@ -1,0 +1,34 @@
+--- a/ext/Skyscraper-Invariant/src/skyscraper_core.cpp
++++ b/ext/Skyscraper-Invariant/src/skyscraper_core.cpp
+@@ -231,3 +231,3 @@
+       temporary_directory_ =
+-          filename + ".tmp." + std::to_string(nonce) + "." + std::to_string(counter++) + "." + std::to_string(attempt);
++          std::filesystem::u8path(filename + ".tmp." + std::to_string(nonce) + "." + std::to_string(counter++) + "." + std::to_string(attempt));
+       std::error_code error;
+@@ -238,3 +238,3 @@
+     if (temporary_directory_.empty()) throw std::runtime_error("cannot create temporary sky directory");
+-    temporary_ = temporary_directory_ + "/output";
++    temporary_ = temporary_directory_ / "output";
+     stream_.open(temporary_);
+@@ -287,6 +287,6 @@
+     if (!stream_) throw std::runtime_error("failed to write sky file");
+-    if (std::rename(temporary_.c_str(), filename_.c_str()) != 0) {
+-      throw std::runtime_error("failed to replace sky file");
+-    }
++    // The Windows CRT rename cannot replace an existing file.
+     std::error_code error;
++    std::filesystem::rename(temporary_, std::filesystem::u8path(filename_), error);
++    if (error) throw std::runtime_error("failed to replace sky file");
+     std::filesystem::remove(temporary_directory_, error);
+@@ -325,4 +325,4 @@
+ #else
+-  std::string temporary_directory_;
+-  std::string temporary_;
++  std::filesystem::path temporary_directory_;
++  std::filesystem::path temporary_;
+   std::ofstream stream_;
+@@ -852,3 +852,3 @@
+   validate_orientation(orientation);
+-  std::ifstream input(filename);
++  std::ifstream input(std::filesystem::u8path(filename));
+   if (!input) throw std::runtime_error("cannot open sky file: " + filename);

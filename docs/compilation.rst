@@ -4,8 +4,8 @@ Compilation from sources
 `multipers` compilation
 ***********************
 
-Use a C++20 toolchain, CMake and Ninja. For a full-feature build on Linux or
-macOS, create a separate conda-forge environment:
+Use a C++20 toolchain, CMake, Ninja and GNU patch. For a full-feature build,
+create a separate conda-forge environment:
 
 .. code-block:: bash
 
@@ -14,6 +14,14 @@ macOS, create a separate conda-forge environment:
      cmake ninja cxx-compiler libboost-devel tbb-devel llvm-openmp \
      cgal-cpp gmp mpfr eigen
    micromamba activate multipers-build
+
+On Windows, use the x64 MSVC tools with the Windows SDK and run these commands
+in Git Bash. Git for Windows provides GNU patch in its ``usr/bin`` directory.
+If another ``patch.exe`` is found first, pass
+``-DMULTIPERS_PATCH_EXECUTABLE="C:/Program Files/Git/usr/bin/patch.exe"``
+to CMake. Use a fresh build directory when upgrading from a build that cached
+the Windows backend options as ``OFF``. Individual backends can still be
+disabled explicitly, for example with ``-DMULTIPERS_ENABLE_AIDA=OFF``.
 
 Clone with the bundled native backends and install:
 
@@ -47,6 +55,11 @@ Run the tests against the installed package:
 
 External patches
 ****************
+
+MSVC builds also apply the ``*_msvc.patch`` files in ``ext/patches/`` for
+Muphasa, 2PAC, AIDA, Persistence-Algebra and Skyscraper. These changes apply to build
+directory copies of the vendored sources. Windows wheels with AIDA include its
+decomposition tables next to the extension.
 
 For ``mpfree``, ``multi_critical``, and ``function_delaunay``, the build
 automatically applies generated runtime-log patch overlays from:

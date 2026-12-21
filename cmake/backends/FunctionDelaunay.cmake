@@ -7,6 +7,7 @@ if(MULTIPERS_FEATURE_FUNCTION_DELAUNAY)
     "${CMAKE_SOURCE_DIR}/ext/function_delaunay/include"
     "${MULTIPERS_FUNCTION_DELAUNAY_PATCH_OVERLAY_ROOT}/ext/function_delaunay/mpfree_mod/include"
     "${CMAKE_SOURCE_DIR}/ext/function_delaunay/mpfree_mod/include"
+    "${MULTIPERS_FUNCTION_DELAUNAY_PATCH_OVERLAY_ROOT}/ext/function_delaunay/mpp_utils_mod/include"
     "${CMAKE_SOURCE_DIR}/ext/function_delaunay/mpp_utils_mod/include"
     "${MULTIPERS_FUNCTION_DELAUNAY_PATCH_OVERLAY_ROOT}/ext/function_delaunay/multi_chunk_mod/include"
     "${CMAKE_SOURCE_DIR}/ext/function_delaunay/multi_chunk_mod/include"

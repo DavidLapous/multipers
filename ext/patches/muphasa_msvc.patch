@@ -1,0 +1,50 @@
+--- a/ext/muphasa/mph/utils.h
++++ b/ext/muphasa/mph/utils.h
+@@ -12,5 +12,2 @@
+ #include "boost/functional/hash.hpp"
+-#include <sys/time.h>
+-#include <sys/resource.h>
+-#include <unistd.h>
+ #include <ios>
+@@ -36,29 +33,2 @@
+ 
+-long getMemoryUsage()
+-{
+-  struct rusage usage;
+-  if(0 == getrusage(RUSAGE_SELF, &usage))
+-    return usage.ru_maxrss; // bytes
+-  else
+-    return 0;
+-}
+-
+-void mem_usage(double& vm_usage, double& resident_set) {
+-   vm_usage = 0.0;
+-   resident_set = 0.0;
+-   std::ifstream stat_stream("/proc/self/stat",std::ios_base::in); //get info from proc directory
+-   //create some variables to get info
+-   std::string pid, comm, state, ppid, pgrp, session, tty_nr;
+-    std::string tpgid, flags, minflt, cminflt, majflt, cmajflt;
+-    std::string utime, stime, cutime, cstime, priority, nice;
+-    std::string O, itrealvalue, starttime;
+-   unsigned long vsize;
+-   long rss;
+-    stat_stream >> pid >> comm >> state >> ppid >> pgrp >> session >> tty_nr >> tpgid >> flags >> minflt >> cminflt >> majflt >> cmajflt >> utime >> stime >> cutime >> cstime >> priority >> nice >> O >> itrealvalue >> starttime >> vsize >> rss; // don't care about the rest
+-   stat_stream.close();
+-   long page_size_kb = sysconf(_SC_PAGE_SIZE) / 1024; // for x86-64 is configured to use 2MB pages
+-   vm_usage = vsize / 1024.0;
+-   resident_set = rss * page_size_kb;
+-}
+-
+ void get_mem_usage(double& vm_usage, double& resident_set){
+--- a/ext/muphasa/mph/grade.h
++++ b/ext/muphasa/mph/grade.h
+@@ -30,3 +30,3 @@
+   
+-  bool operator==(grade_t& other_grade) const;
++  bool operator==(const grade_t& other_grade) const;
+     
+@@ -95,3 +95,3 @@
+ 
+-inline bool grade_t::operator==(grade_t& other_grade) const
++inline bool grade_t::operator==(const grade_t& other_grade) const
+ {

@@ -828,7 +828,14 @@ def _patch_multi_critical_free_resolution(text: str, rel_path: Path) -> str:
     )
 
 
+def _patch_grade_equality(text: str, rel_path: Path) -> str:
+    # Keep the implicit object const too, so C++20's reversed candidate ties on conversions.
+    signature = "bool operator== (const Grade_struct<Coordinate>& other)"
+    return _replace_once(text, signature + " {", signature + " const {", rel_path)
+
+
 def _patch_mpfree_graded_matrix_initialization(text: str, rel_path: Path) -> str:
+    text = _patch_grade_equality(text, rel_path)
     for field in ("number_of_parameters", "num_grades_x", "num_grades_y", "num_rows"):
         text = _replace_once(
             text, f"\tindex {field};", f"\tindex {field} = 0;", rel_path
@@ -994,7 +1001,8 @@ def _build_explicit_targets(
     targets: dict[Path, Callable[[str, Path], str]],
 ) -> dict[Path, str]:
     out: dict[Path, str] = {}
-    for rel_path, patch_fn in sorted(targets.items()):
+    # WindowsPath compares case-insensitively. Keep the tracked patch order on every OS.
+    for rel_path, patch_fn in sorted(targets.items(), key=lambda item: item[0].as_posix()):
         original = (REPO_ROOT / rel_path).read_text()
         patched = patch_fn(original, rel_path)
         if patched != original:
@@ -1005,7 +1013,7 @@ def _build_explicit_targets(
 def _function_delaunay_targets() -> dict[Path, str]:
     base = REPO_ROOT / "ext" / "function_delaunay" / "include" / "function_delaunay"
     out: dict[Path, str] = {}
-    for path in sorted(base.glob("*.h")):
+    for path in sorted(base.glob("*.h"), key=Path.as_posix):
         if path.name == "log_utils.h":
             continue
         rel = path.relative_to(REPO_ROOT)
@@ -1020,6 +1028,9 @@ def _function_delaunay_targets() -> dict[Path, str]:
     out.update(
         _build_explicit_targets(
             {
+                Path(
+                    "ext/function_delaunay/mpp_utils_mod/include/mpp_utils/Graded_matrix.h"
+                ): _patch_grade_equality,
                 Path("ext/function_delaunay/mpfree_mod/include/mpfree/global.h"): (
                     lambda text, rel: _patch_verbose_runtime_flag(
                         text, rel, ns="mpfree", bit="function_delaunay"
@@ -1044,7 +1055,7 @@ def _function_delaunay_targets() -> dict[Path, str]:
 def _muphasa_targets() -> dict[Path, str]:
     base = REPO_ROOT / "ext" / "muphasa" / "mph"
     out: dict[Path, str] = {}
-    for path in sorted(list(base.glob("*.cpp")) + list(base.glob("*.h"))):
+    for path in sorted(list(base.glob("*.cpp")) + list(base.glob("*.h")), key=Path.as_posix):
         if path.name == "muphasa_log_utils.h":
             continue
         rel = path.relative_to(REPO_ROOT)

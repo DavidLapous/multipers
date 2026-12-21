@@ -63,6 +63,15 @@ foreach(patch_file IN LISTS PATCH_FILES)
     endif()
   endforeach()
 endforeach()
+# Keep mph/ off the include path so Muphasa's IO.h cannot hide the Windows
+# CRT's <io.h>. Its quoted includes need the unmodified headers alongside it.
+if(LIBRARY_NAME STREQUAL "muphasa")
+  file(GLOB _mph_headers RELATIVE "${LIBRARY_SOURCE_ROOT}" "${LIBRARY_SOURCE_ROOT}/mph/*.h")
+  foreach(_header IN LISTS _mph_headers)
+    list(APPEND _source_files "${LIBRARY_SOURCE_ROOT}/${_header}")
+    list(APPEND _relative_paths "${LIBRARY_RELATIVE_ROOT}/${_header}")
+  endforeach()
+endif()
 list(REMOVE_DUPLICATES _source_files)
 list(REMOVE_DUPLICATES _relative_paths)
 
