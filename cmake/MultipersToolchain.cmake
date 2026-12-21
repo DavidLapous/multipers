@@ -34,7 +34,7 @@ add_library(multipers_project_warnings INTERFACE)
 add_library(multipers::project_warnings ALIAS multipers_project_warnings)
 
 if(MSVC)
-  target_compile_options(multipers_project_options INTERFACE /bigobj)
+  target_compile_options(multipers_project_options INTERFACE /bigobj /utf-8)
   target_compile_options(multipers_project_warnings INTERFACE /W1 /WX-)
 else()
   target_compile_options(
@@ -54,7 +54,7 @@ else()
 endif()
 
 if(MSVC)
-  target_compile_definitions(multipers_project_options INTERFACE __TBB_NO_IMPLICIT_LINKAGE=1)
+  target_compile_definitions(multipers_project_options INTERFACE __TBB_NO_IMPLICIT_LINKAGE=1 NOMINMAX)
 endif()
 
 function(multipers_apply_common_build_flags target_name)

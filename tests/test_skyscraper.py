@@ -249,7 +249,7 @@ def test_legacy_grid_index_compatibility(tmp_path, monkeypatch, column_row, fall
 @pytest.mark.parametrize("orientation", ["xy", "yx"])
 def test_hnf1_roundtrip_and_legacy_orientation(tmp_path, orientation):
     invariant = _single_piece()
-    path = tmp_path / "data.sky"
+    path = tmp_path / "data-Δ.sky"
     invariant.to_sky(path, orientation=orientation)
     restored = SkyscraperInvariant.from_sky(path, orientation=orientation)
     for name in ("x_grid", "y_grid", "source_offsets", "slopes", "factor_ranks",

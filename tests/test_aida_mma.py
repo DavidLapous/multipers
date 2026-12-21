@@ -1,19 +1,12 @@
-import sys
-
 import numpy as np
 import pytest
 
 import multipers as mp
 import multipers._aida_interface as _aida_interface
 
-pytestmark = [
-    pytest.mark.skipif(
-        sys.platform.startswith("win"), reason="AIDA tests are skipped on Windows."
-    ),
-    pytest.mark.skipif(
-        not _aida_interface.available(), reason="AIDA backend unavailable."
-    ),
-]
+pytestmark = pytest.mark.skipif(
+    not _aida_interface.available(), reason="AIDA backend unavailable."
+)
 
 MMA_KWARGS = dict(nlines=12, n_jobs=1, ignore_warnings=True)
 GRADES = [[0, 0], [1, 1]]

@@ -32,8 +32,6 @@ pip install --pre multipers
 ```
 These releases typically include minor bug fixes or unstable new features.
 
-Windows support is experimental, and some core dependencies are not available on Windows.
-We hence recommend Windows user to use [WSL](https://learn.microsoft.com/en-us/windows/wsl/).
 <br>
 Documentation and build instructions are available
 [here](https://davidlapous.github.io/multipers/compilation.html).

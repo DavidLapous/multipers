@@ -1,6 +1,5 @@
 from importlib import import_module as _import_module
 from importlib.metadata import version as _version
-import sys
 
 __version__ = _version("multipers")
 # Doc
@@ -11,11 +10,8 @@ from . import (
     multiparameter_module_approximation,
     simplex_tree_multi,
     slicer,
+    ops,
 )
-
-if sys.platform != "win32":
-    from . import ops
-
 
 # Shortcuts
 from ._slicer_meta import Slicer
@@ -30,6 +26,7 @@ __all__ = [
     "invariants",
     "logs",
     "multiparameter_module_approximation",
+    "ops",
     "plots",
     "simplex_tree_multi",
     "slicer",
@@ -38,9 +35,6 @@ __all__ = [
     "module_approximation",
     "SimplexTreeMulti",
 ]
-
-if sys.platform != "win32":
-    __all__.append("ops")
 
 
 def __getattr__(name):

@@ -20,6 +20,13 @@ if(MULTIPERS_FEATURE_2PAC)
     "${MULTIPERS_2PAC_SOURCE_DIR}/block_column_matrix.cpp"
   )
   set_source_files_properties("${_multipers_2pac_overlay_dir}/Cone.cpp" PROPERTIES GENERATED TRUE)
+  if(MSVC)
+    # MSVC OpenMP requires signed induction variables and indexed loops.
+    foreach(_source block_column_matrix factor matrices minimize relative_cohomology)
+      list(REMOVE_ITEM _multipers_2pac_sources "${MULTIPERS_2PAC_SOURCE_DIR}/${_source}.cpp")
+      list(APPEND _multipers_2pac_sources "${_multipers_2pac_overlay_dir}/${_source}.cpp")
+    endforeach()
+  endif()
   add_library(multipers_2pac_static STATIC ${_multipers_2pac_sources})
   target_include_directories(multipers_2pac_static PUBLIC
     "${_multipers_2pac_overlay_dir}"

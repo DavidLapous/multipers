@@ -101,6 +101,16 @@ function(multipers_add_generated_patch_overlay target_name library_name patch_pa
     set(OVERLAY_SOURCE_ROOT "${CMAKE_SOURCE_DIR}/${library_relative_root}")
   endif()
   set(_overlay_root "${CMAKE_BINARY_DIR}/patched_ext/${library_name}")
+  # Let Ninja rebuild objects in the same invocation that refreshes an MSVC
+  # overlay. Unlike generated patches, these patches exist at configure time.
+  foreach(_patch IN LISTS patch_paths)
+    if(_patch MATCHES "_msvc[.]patch$")
+      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_patch}")
+      file(STRINGS "${_patch}" _outputs REGEX "^[+][+][+] b/")
+      list(TRANSFORM _outputs REPLACE "^[+][+][+] b/" "${_overlay_root}/")
+      list(APPEND OVERLAY_BYPRODUCTS ${_outputs})
+    endif()
+  endforeach()
   set(_stamp_file "${_overlay_root}/${library_name}_runtime_logs.stamp")
   set(_depfile "${_stamp_file}.d")
   string(REPLACE ";" "::" _patch_paths_joined "${patch_paths}")
@@ -190,6 +200,7 @@ multipers_add_optional_generated_patch(
   MULTIPERS_FUNCTION_DELAUNAY_LOG_PATCH_FILE
   "${MULTIPERS_TRACKED_FUNCTION_DELAUNAY_LOG_PATCH_FILE}"
   ${MULTIPERS_FUNCTION_DELAUNAY_LOG_PATCH_INPUTS}
+  "${CMAKE_SOURCE_DIR}/ext/function_delaunay/mpp_utils_mod/include/mpp_utils/Graded_matrix.h"
   "${CMAKE_SOURCE_DIR}/ext/function_delaunay/mpfree_mod/include/mpfree/global.h"
   "${CMAKE_SOURCE_DIR}/ext/function_delaunay/multi_chunk_mod/include/multi_chunk/basic.h"
 )
@@ -251,14 +262,15 @@ multipers_add_refresh_patch_target(multipers_refresh_2pac_homology_patch 2pac
 add_custom_target(multipers_generate_ext_patches)
 add_custom_target(
   multipers_check_ext_patches
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MPFREE_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_MPFREE_LOG_PATCH_FILE}"
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MPFREE_FEATURES_PATCH_FILE}" "${MULTIPERS_TRACKED_MPFREE_FEATURES_PATCH_FILE}"
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MUPHASA_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_MUPHASA_LOG_PATCH_FILE}"
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_FUNCTION_DELAUNAY_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_FUNCTION_DELAUNAY_LOG_PATCH_FILE}"
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MULTI_CRITICAL_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_MULTI_CRITICAL_LOG_PATCH_FILE}"
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_MULTI_CRITICAL_FEATURES_PATCH_FILE}" "${MULTIPERS_TRACKED_MULTI_CRITICAL_FEATURES_PATCH_FILE}"
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_DEG_RIPS_OPTIMIZATION_PATCH_FILE}" "${MULTIPERS_TRACKED_DEG_RIPS_OPTIMIZATION_PATCH_FILE}"
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${MULTIPERS_2PAC_HOMOLOGY_PATCH_FILE}" "${MULTIPERS_TRACKED_2PAC_HOMOLOGY_PATCH_FILE}"
+  # Windows can generate CRLF patches from an LF source distribution.
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${MULTIPERS_MPFREE_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_MPFREE_LOG_PATCH_FILE}"
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${MULTIPERS_MPFREE_FEATURES_PATCH_FILE}" "${MULTIPERS_TRACKED_MPFREE_FEATURES_PATCH_FILE}"
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${MULTIPERS_MUPHASA_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_MUPHASA_LOG_PATCH_FILE}"
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${MULTIPERS_FUNCTION_DELAUNAY_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_FUNCTION_DELAUNAY_LOG_PATCH_FILE}"
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${MULTIPERS_MULTI_CRITICAL_LOG_PATCH_FILE}" "${MULTIPERS_TRACKED_MULTI_CRITICAL_LOG_PATCH_FILE}"
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${MULTIPERS_MULTI_CRITICAL_FEATURES_PATCH_FILE}" "${MULTIPERS_TRACKED_MULTI_CRITICAL_FEATURES_PATCH_FILE}"
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${MULTIPERS_DEG_RIPS_OPTIMIZATION_PATCH_FILE}" "${MULTIPERS_TRACKED_DEG_RIPS_OPTIMIZATION_PATCH_FILE}"
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${MULTIPERS_2PAC_HOMOLOGY_PATCH_FILE}" "${MULTIPERS_TRACKED_2PAC_HOMOLOGY_PATCH_FILE}"
   VERBATIM
 )
 set(_multipers_patch_targets
@@ -275,6 +287,12 @@ add_dependencies(multipers_generate_ext_patches ${_multipers_patch_targets})
 add_dependencies(multipers_check_ext_patches ${_multipers_patch_targets})
 
 set(_multi_critical_patches "${MULTIPERS_MULTI_CRITICAL_LOG_PATCH_FILE}" "${MULTIPERS_MULTI_CRITICAL_FEATURES_PATCH_FILE}")
+set(_muphasa_patches "${MULTIPERS_MUPHASA_LOG_PATCH_FILE}")
+set(_twopac_patches "${MULTIPERS_2PAC_HOMOLOGY_PATCH_FILE}")
+if(MSVC)
+  list(APPEND _muphasa_patches "${MULTIPERS_EXT_PATCH_DIR}/muphasa_msvc.patch")
+  list(APPEND _twopac_patches "${MULTIPERS_EXT_PATCH_DIR}/twopac_msvc.patch")
+endif()
 multipers_add_optional_patch_overlay(
   MULTIPERS_FEATURE_MPFREE multipers_mpfree_log_overlay mpfree
   "${MULTIPERS_MPFREE_LOG_PATCH_FILE};${MULTIPERS_MPFREE_FEATURES_PATCH_FILE}" ext/mpfree MULTIPERS_MPFREE_PATCH_OVERLAY_ROOT
@@ -282,13 +300,13 @@ multipers_add_optional_patch_overlay(
 )
 multipers_add_optional_patch_overlay(
   MULTIPERS_FEATURE_MUPHASA multipers_muphasa_log_overlay muphasa
-  "${MULTIPERS_MUPHASA_LOG_PATCH_FILE}" ext/muphasa MULTIPERS_MUPHASA_PATCH_OVERLAY_ROOT
+  "${_muphasa_patches}" ext/muphasa MULTIPERS_MUPHASA_PATCH_OVERLAY_ROOT
   mph
 )
 multipers_add_optional_patch_overlay(
   MULTIPERS_FEATURE_FUNCTION_DELAUNAY multipers_function_delaunay_log_overlay function_delaunay
   "${MULTIPERS_FUNCTION_DELAUNAY_LOG_PATCH_FILE};${MULTIPERS_EXT_PATCH_DIR}/function_delaunay_supports.patch" ext/function_delaunay MULTIPERS_FUNCTION_DELAUNAY_PATCH_OVERLAY_ROOT
-  include mpfree_mod/include multi_chunk_mod/include
+  include mpfree_mod/include mpp_utils_mod/include multi_chunk_mod/include
 )
 multipers_add_optional_patch_overlay(
   MULTIPERS_FEATURE_MULTI_CRITICAL multipers_multi_critical_log_overlay multi_critical
@@ -302,6 +320,14 @@ multipers_add_optional_patch_overlay(
 )
 multipers_add_optional_patch_overlay(
   MULTIPERS_FEATURE_2PAC multipers_2pac_homology_overlay 2pac
-  "${MULTIPERS_2PAC_HOMOLOGY_PATCH_FILE}" ext/2pac MULTIPERS_2PAC_PATCH_OVERLAY_ROOT
+  "${_twopac_patches}" ext/2pac MULTIPERS_2PAC_PATCH_OVERLAY_ROOT
   SOURCE_ROOT "${MULTIPERS_2PAC_SOURCE_DIR}"
 )
+set(MULTIPERS_PA_INCLUDE_DIRS "${CMAKE_SOURCE_DIR}/ext/Persistence-Algebra/include")
+if(MSVC AND (MULTIPERS_FEATURE_PERSISTENCE_ALGEBRA OR MULTIPERS_FEATURE_AIDA))
+  multipers_add_generated_patch_overlay(
+    multipers_pa_overlay persistence_algebra "${MULTIPERS_EXT_PATCH_DIR}/persistence_algebra_msvc.patch"
+    ext/Persistence-Algebra MULTIPERS_PA_PATCH_OVERLAY_ROOT
+  )
+  list(PREPEND MULTIPERS_PA_INCLUDE_DIRS "${MULTIPERS_PA_PATCH_OVERLAY_ROOT}/ext/Persistence-Algebra/include")
+endif()

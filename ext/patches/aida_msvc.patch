@@ -1,0 +1,58 @@
+--- a/ext/AIDA/src/aida_helpers.cpp
++++ b/ext/AIDA/src/aida_helpers.cpp
+@@ -11,2 +11,3 @@
+ #include "aida_helpers.hpp"
++#include <windows.h>
+ 
+@@ -17,5 +18,15 @@
+ std::string getExecutablePath() {
+-    char result[PATH_MAX];
+-    ssize_t count = readlink("/proc/self/exe", result, PATH_MAX);
+-    return std::string(result, (count > 0) ? count : 0);
++    // Locate the extension, not the Python executable or the build tree.
++    HMODULE module;
++    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
++                            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
++                            reinterpret_cast<LPCWSTR>(&getExecutablePath), &module))
++        throw std::runtime_error("Cannot locate the AIDA extension");
++    std::wstring path(32768, L'\0');
++    DWORD length = GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size()));
++    if (!length || length >= path.size())
++        throw std::runtime_error("Cannot resolve the AIDA extension path");
++    path.resize(length);
++    const auto utf8 = fs::path(path).u8string();
++    return {utf8.begin(), utf8.end()};
+ }
+@@ -28,20 +39,3 @@
+ std::string findDecompositionsDir() {
+-    std::string this_file = __FILE__;
+-    std::string aida_source_dir = fs::path(this_file).parent_path().string();
+-    
+-    std::string relative_path_1 = "/../lists_of_decompositions";
+-    std::string relative_path_2 = "/lists_of_decompositions";
+-
+-    std::string full_path_1 = aida_source_dir + relative_path_1;
+-    std::string full_path_2 = aida_source_dir + relative_path_2;
+-
+-    if (fs::exists(full_path_1)) {
+-        return full_path_1;
+-    } else if (fs::exists(full_path_2)) {
+-        return full_path_2;
+-    } else {
+-        throw std::runtime_error("Could not find the lists_of_decompositions directory in either of the following locations:\n" +
+-                                 full_path_1 + "\n" + full_path_2 + "\n"
+-                                 "Ensure that the the executable is located in the AIDA folder or one level higher.");
+-    }
++    return getExecutableDir() + "/lists_of_decompositions";
+ }
+@@ -52,3 +46,3 @@
+ 
+-    for (const auto& entry : fs::directory_iterator(directory)) {
++    for (const auto& entry : fs::directory_iterator(fs::u8path(directory))) {
+         if (entry.is_regular_file()) {
+--- a/ext/AIDA/src/config.cpp
++++ b/ext/AIDA/src/config.cpp
+@@ -9,3 +9,2 @@
+ #include "config.hpp"
+-#include <unistd.h>
+ #include <climits>

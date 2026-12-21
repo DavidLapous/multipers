@@ -53,6 +53,19 @@ def _barcode(slicers, direction):
 
 
 @needs_aida
+def test_aida_equal_degree_relations_load_decomposition_table():
+    # A batch of two relations needs the precomputed dimension-two table.
+    source = _presentation(
+        [[], [], [0], [1]], [1, 1, 2, 2], [[0, 1], [1, 0], [2, 2], [2, 2]], degree=1
+    )
+    summands = mp.ops.aida(source)
+    assert len(summands) == 2
+    assert _grades(summands) == _grades([source])
+    for direction in DIRECTIONS:
+        assert _barcode(summands, direction) == _barcode([source], direction)
+
+
+@needs_aida
 @pytest.mark.parametrize(
     "generators, relations",
     [

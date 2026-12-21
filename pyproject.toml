@@ -155,6 +155,7 @@ include = [
   # Keep Persistence-Algebra's public-header closure independent of local Ninja deps.
   "ext/Persistence-Algebra/include/grlina/**/*.hpp",
   # Required overlays independent of the generated Ninja dependency closure.
+  "ext/patches/*_msvc.patch",
   "ext/patches/twopac_ordinary_homology.patch",
   "ext/patches/function_delaunay_runtime_logs.patch",
   "ext/patches/multi_critical_runtime_logs.patch",

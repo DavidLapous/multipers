@@ -2,6 +2,7 @@
 """Check that the installed ``_slicer_nanobind`` takes the Slicer backend rows from ``libmultipers_core``, and that no
 other image instantiates a bundled GUDHI persistence backend.
 
+On Windows also verify the optional backends shipped in the full CI wheel.
 Run it outside the source tree so the installed package is inspected.
 """
 
@@ -32,6 +33,13 @@ if sys.platform == "win32":
     require(any(pkg.glob("*multipers_core*.dll")), f"no multipers core DLL in {pkg}")
     importlib.import_module("multipers._slicer_nanobind")
     importlib.import_module("multipers._simplex_tree_multi_nanobind")
+    for backend in (
+        "mpfree", "muphasa", "function_delaunay", "graphcode", "deg_rips", "2pac",
+        "aida", "multi_critical", "rhomboid_tiling", "hera", "persistence_algebra", "skyscraper",
+    ):
+        interface = importlib.import_module(f"multipers._{backend}_interface")
+        interface.require()
+        print(f"{backend} enabled")
 else:
     (core,) = pkg.glob("libmultipers_core*")
     (module,) = pkg.glob("_slicer_nanobind*.so")

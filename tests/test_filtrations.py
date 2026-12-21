@@ -6,6 +6,7 @@ import multipers as mp
 import multipers.filtrations as mpf
 
 import multipers._function_delaunay_interface as _function_delaunay_interface
+import multipers._rhomboid_tiling_interface as _rhomboid_tiling_interface
 
 nptss = [50]
 ress = [1, 10]
@@ -97,6 +98,23 @@ def test_delaunaycodensity(npts, dim):
     s = mpf.DelaunayCodensity(points=points, dtm_mass=0.4)  # bandwidth requires pykeops
 
     assert s.num_parameters == 2, "Bad number of parameters"
+
+
+@pytest.mark.skipif(
+    not _rhomboid_tiling_interface.available(),
+    reason="Rhomboid tiling interface unavailable in this build",
+)
+@pytest.mark.parametrize("dim", [2, 3])
+def test_rhomboid_single_cover_h0(dim):
+    # The minimum spanning tree is the star from the origin. Two balls first
+    # meet at half the edge length, and the tiling stores squared radii.
+    lengths = np.arange(2, 2 + dim, dtype=float)
+    points = np.vstack((np.zeros(dim), np.diag(lengths)))
+    slicer = mpf.RhomboidBifiltration(points, k_max=2, degree=0)
+    bars = slicer.persistence_on_line([0, -1], [1, 0])[0]
+    bars = bars[bars[:, 0] < bars[:, 1]]
+    np.testing.assert_array_equal(bars[:, 0], np.zeros(dim + 1))
+    np.testing.assert_allclose(np.sort(bars[:, 1]), np.r_[(lengths / 2) ** 2, np.inf])
 
 
 @pytest.mark.parametrize("res", ress)

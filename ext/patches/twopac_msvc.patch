@@ -1,0 +1,72 @@
+--- a/ext/2pac/block_column_matrix.cpp
++++ b/ext/2pac/block_column_matrix.cpp
+@@ -147,3 +147,3 @@
+         #pragma omp parallel for
+-        for(uint j = 0; j < right.columns(); ++j)
++        for(std::ptrdiff_t j = 0; j < right.columns(); ++j)
+             for(auto e : m[j].data)
+--- a/ext/2pac/factor.cpp
++++ b/ext/2pac/factor.cpp
+@@ -11,3 +11,3 @@
+     #pragma omp parallel for
+-    for(uint j = 0; j < matrix.columns(); j++){
++    for(std::ptrdiff_t j = 0; j < matrix.columns(); j++){
+         std::vector<uint> factored;
+@@ -34,3 +34,3 @@
+     #pragma omp parallel for private(c)
+-    for(uint j = 0; j < matrix.columns(); j++){
++    for(std::ptrdiff_t j = 0; j < matrix.columns(); j++){
+         std::vector<uint> factored;
+--- a/ext/2pac/matrices.cpp
++++ b/ext/2pac/matrices.cpp
+@@ -29,3 +29,3 @@
+     #pragma omp parallel for
+-    for(size_t j = 0; j < data.size(); j++){
++    for(std::ptrdiff_t j = 0; j < data.size(); j++){
+         data[j] = ColumnType(rows, std::move(entries[j]), how_sorted);
+@@ -42,3 +42,3 @@
+     #pragma omp parallel for
+-    for(uint j = 0; j < data.size(); j++) {
++    for(std::ptrdiff_t j = 0; j < data.size(); j++) {
+         data[j].consolidate();
+@@ -56,3 +56,3 @@
+     #pragma omp parallel for
+-    for(uint j = 0; j < other.data.size(); j++) {
++    for(std::ptrdiff_t j = 0; j < other.data.size(); j++) {
+         result.data[j] = *this * other.data[j];
+@@ -65,3 +65,3 @@
+     #pragma omp parallel for
+-    for(size_t j = 0; j < columns(); j++) {
++    for(std::ptrdiff_t j = 0; j < columns(); j++) {
+         data[j] += other.data[j];
+@@ -208,3 +208,3 @@
+     #pragma omp parallel for
+-    for(uint j = 0; j < columns(); ++j)
++    for(std::ptrdiff_t j = 0; j < columns(); ++j)
+         data[j].get_rows(lut, result[j]);
+@@ -219,3 +219,3 @@
+     #pragma omp parallel for
+-    for(uint j = 0; j < columns(); ++j)
++    for(std::ptrdiff_t j = 0; j < columns(); ++j)
+         std::move(data[j]).get_rows_consolidate(lut, result[j]);
+@@ -225,4 +225,4 @@
+     #pragma omp parallel for
+-    for(auto &column : data)
+-        column.reindex_rows(indices);
++    for(std::ptrdiff_t j = 0; j < data.size(); ++j)
++        data[j].reindex_rows(indices);
+ }
+--- a/ext/2pac/minimize.cpp
++++ b/ext/2pac/minimize.cpp
+@@ -59,3 +59,3 @@
+     #pragma omp parallel for schedule(guided, 1)
+-    for(uint k = 0; k < nlc.size(); ++k){
++    for(std::ptrdiff_t k = 0; k < nlc.size(); ++k){
+         for(;;){
+--- a/ext/2pac/relative_cohomology.cpp
++++ b/ext/2pac/relative_cohomology.cpp
+@@ -43,3 +43,3 @@
+     #pragma omp parallel for
+-    for(uint k = 0; k < col_indices.size(); ++k){
++    for(std::ptrdiff_t k = 0; k < col_indices.size(); ++k){
+         const uint j = col_indices[k];

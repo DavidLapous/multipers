@@ -1,0 +1,57 @@
+--- a/ext/Persistence-Algebra/include/grlina/storage/compact.hpp
++++ b/ext/Persistence-Algebra/include/grlina/storage/compact.hpp
+@@ -210,3 +210,3 @@
+ #pragma omp parallel for
+-            for (std::size_t i = 0; i < s.size(); ++i) edit_col(s, static_cast<Index>(i), f);
++            for (std::ptrdiff_t i = 0; i < s.size(); ++i) edit_col(s, static_cast<Index>(i), f);
+         } else {
+--- a/ext/Persistence-Algebra/include/grlina/storage/traits.hpp
++++ b/ext/Persistence-Algebra/include/grlina/storage/traits.hpp
+@@ -44,3 +44,3 @@
+ #pragma omp parallel for
+-            for (std::size_t i = 0; i < s.size(); ++i) f(s[i]);
++            for (std::ptrdiff_t i = 0; i < s.size(); ++i) f(s[i]);
+         } else {
+--- a/ext/Persistence-Algebra/include/grlina/matrices/dense.hpp
++++ b/ext/Persistence-Algebra/include/grlina/matrices/dense.hpp
+@@ -17,2 +17,3 @@
+ #include <grlina/general_checks.hpp>
++#include <cstdint>
+ 
+@@ -82,3 +83,3 @@
+         for (int i = 0; i < num_cols; ++i) {
+-            unsigned long bs_data;
++            std::uint64_t bs_data;  // AIDA tables store 64-bit words, even on Win64.
+             file.read(reinterpret_cast<char*>(&bs_data), sizeof(bs_data));
+@@ -206,3 +207,3 @@
+         for (const auto& bs : data) {
+-            const auto& bs_data = bs.to_ulong();
++            const std::uint64_t bs_data = bs.to_ulong();
+             file.write(reinterpret_cast<const char*>(&bs_data), sizeof(bs_data));
+--- a/ext/Persistence-Algebra/include/grlina/storage/bitset_algebra.hpp
++++ b/ext/Persistence-Algebra/include/grlina/storage/bitset_algebra.hpp
+@@ -2,2 +2,3 @@
+ #include <grlina/general_checks.hpp>
++#include <cstdint>
+ 
+@@ -106,3 +107,3 @@
+     file.write(reinterpret_cast<const char*>(&length), sizeof(length));
+-    const auto& bs_data = bs.to_ulong();
++    const std::uint64_t bs_data = bs.to_ulong();
+     file.write(reinterpret_cast<const char*>(&bs_data), sizeof(bs_data));
+@@ -120,3 +121,3 @@
+     file.read(reinterpret_cast<char*>(&length), sizeof(length));
+-    unsigned long bs_data;
++    std::uint64_t bs_data;  // AIDA tables store 64-bit words, even on Win64.
+     file.read(reinterpret_cast<char*>(&bs_data), sizeof(bs_data));
+--- a/ext/Persistence-Algebra/include/grlina/subspaces.hpp
++++ b/ext/Persistence-Algebra/include/grlina/subspaces.hpp
+@@ -8,2 +8,3 @@
+ #include <grlina/storage/bitset_algebra.hpp>
++#include <filesystem>
+ 
+@@ -388,3 +389,3 @@
+ inline std::vector<transition> load_transition_list(const std::string& filename) {
+-    std::ifstream file(filename, std::ios::binary);
++    std::ifstream file(std::filesystem::u8path(filename), std::ios::binary);
+     if (!file.is_open()) {

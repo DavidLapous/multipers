@@ -40,9 +40,9 @@ foreach(_feature
   endif()
 endforeach()
 if(_multipers_need_gmp)
-  find_library(MULTIPERS_GMP_LIBRARY REQUIRED NAMES gmp)
+  find_library(MULTIPERS_GMP_LIBRARY REQUIRED NAMES gmp libgmp)
 else()
-  find_library(MULTIPERS_GMP_LIBRARY NAMES gmp)
+  find_library(MULTIPERS_GMP_LIBRARY NAMES gmp libgmp)
 endif()
 
 file(GLOB _multipers_gudhi_module_include_dirs CONFIGURE_DEPENDS LIST_DIRECTORIES TRUE

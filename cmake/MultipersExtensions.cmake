@@ -215,6 +215,10 @@ multipers_add_extension(
   LINK multipers::backend_hera
 )
 target_compile_definitions(multipers__hera_interface PRIVATE MD_USE_TBB=1)
+if(MSVC AND MULTIPERS_FEATURE_HERA)
+  # Hera spells infinity as 1.0 / 0.0 in matching-distance templates (MSVC C2124).
+  target_compile_options(multipers__hera_interface PRIVATE /fp:strict)
+endif()
 multipers_add_extension(
   NAME _multi_critical_interface
   SOURCE "${CMAKE_SOURCE_DIR}/multipers/_multi_critical_interface.cpp"

@@ -1,5 +1,14 @@
 --- a/ext/mpfree/mpp_utils_mod/include/mpp_utils/Graded_matrix.h
 +++ b/ext/mpfree/mpp_utils_mod/include/mpp_utils/Graded_matrix.h
+@@ -60,7 +60,7 @@
+ 	    std::copy(other.index_at.begin(),other.index_at.end(),std::back_inserter(this->index_at));
+ 	}
+ 	
+-	bool operator== (const Grade_struct<Coordinate>& other) {
++	bool operator== (const Grade_struct<Coordinate>& other) const {
+ 	    int n=this->at.size();
+ 	    if(other.at.size()!=n) {
+ 		return false;
 @@ -89,7 +89,7 @@
  
  	typedef phat::index index;

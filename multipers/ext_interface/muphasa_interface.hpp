@@ -52,7 +52,7 @@ inline Gudhi::multi_persistence::Multi_parameter_filtered_complex muphasa_minpre
 #endif
 
 #ifndef MULTIPERS_HAS_MUPHASA_INTERFACE
-#if !MULTIPERS_DISABLE_MUPHASA_INTERFACE && __has_include("main.cpp") && __has_include("matrix.h")
+#if !MULTIPERS_DISABLE_MUPHASA_INTERFACE && __has_include("mph/main.cpp") && __has_include("mph/matrix.h")
 #define MULTIPERS_HAS_MUPHASA_INTERFACE 1
 #else
 #define MULTIPERS_HAS_MUPHASA_INTERFACE 0
@@ -70,7 +70,7 @@ inline bool muphasa_interface_available() { return MULTIPERS_HAS_MUPHASA_INTERFA
 // Muphasa exposes its library routines from a monolithic main.cpp. Build it in
 // this extension only, with CLI main renamed away from the Python module entry.
 #define main multipers_muphasa_cli_main
-#include "main.cpp"
+#include "mph/main.cpp"
 #undef main
 
 namespace multipers {
