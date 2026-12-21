@@ -152,8 +152,8 @@
 }
 
 .multipers-sidebar-title {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  display: flex;
+  justify-content: space-between;
   align-items: center;
   margin-bottom: .65rem;
 }
@@ -163,12 +163,11 @@
   padding: .4rem;
 }
 
-.multipers-sidebar-title .icon-home {
-  grid-column: 2;
+.multipers-sidebar-title .icon-home::before {
+  margin-right: .3em;
 }
 
 .multipers-sidebar-title .multipers-github {
-  justify-self: end;
   white-space: nowrap;
   font-size: .875rem;
 }
