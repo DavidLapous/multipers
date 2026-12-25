@@ -1,3 +1,4 @@
+import numpy as np
 import multipers as mp
 import multipers._aida_interface as _aida_interface
 import multipers._mpfree_interface as _mpfree_interface
@@ -12,6 +13,32 @@ mpfree_flag = _mpfree_interface.available()
 pytestmark = pytest.mark.skipif(
     not _aida_interface.available(), reason="AIDA backend unavailable."
 )
+
+
+@pytest.mark.parametrize(
+    "grades",
+    [
+        [[1, 0], [0, 1]],
+        [[0, 1], [1, 0]],
+        [[0, 0], [0, 0]],
+    ],
+    ids=["colex", "lex", "equal"],
+)
+def test_free_decomposition_without_sorting_preserves_generator_grades(grades):
+    s = mp.Slicer(return_type_only=True)(
+        [[] for _ in grades],
+        np.zeros(len(grades), dtype=np.int32),
+        np.asarray(grades, dtype=np.float64).reshape(-1, 2),
+    )
+    s.minpres_degree = 0
+    summands = mpo.aida(s, sort=False)
+    actual_grades = []
+    for summand in summands:
+        assert np.asarray(summand.get_dimensions()).tolist() == [0]
+        assert [list(boundary) for boundary in summand.get_boundaries()] == [[]]
+        actual_grades.extend(map(tuple, summand.get_filtrations()))
+    assert sorted(actual_grades) == sorted(map(tuple, grades))
+
 
 
 def test_indecomposable():
