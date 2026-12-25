@@ -38,10 +38,16 @@ Available targets:
 | Library name | Generates | Concern |
 |---|---|---|
 | `mpfree` | `mpfree_runtime_logs.patch` | Log gating |
+| `mpfree_features` | `mpfree_features.patch` | Empty-matrix grade-grid initialization |
 | `function_delaunay` | `function_delaunay_runtime_logs.patch` | Log gating |
 | `multi_critical_logs` | `multi_critical_runtime_logs.patch` | Log gating |
 | `multi_critical_features` | `multi_critical_features.patch` | Features |
 | `deg_rips` | `deg_rips_edge_copy_reducer.patch` | Optimization |
+
+The MPFree feature patch and the multicritical feature patch initialize matrix
+scalar metadata and explicitly assign an empty common grade grid for a pair
+with no columns. Empty pairs must not expose indeterminate grid sizes to native
+queue allocation; nonempty coordinate assignment is unchanged.
 
 Example:
 
