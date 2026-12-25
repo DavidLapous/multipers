@@ -234,6 +234,58 @@ def test_one_criticalify_reduce_outputs_profiles_small(small_slicer):
         )
 
 
+def test_one_criticalify_reduce_all_matches_degree_specific_by_matching_distance():
+    hera = pytest.importorskip("multipers._hera_interface")
+    if not hera.available():
+        pytest.skip("Hera interface unavailable")
+
+    points = np.asarray(
+        [
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [0.0, 1.0],
+            [1.0, 1.0],
+        ]
+    )
+    slicer = mp.Slicer(DegreeRips(points=points, ks=[1, 2, 3], squeeze=False))
+
+    out_all = _run_or_skip(
+        lambda: mp.ops.one_criticalify(
+            slicer,
+            reduce=True,
+            force_resolution=False,
+        )
+    )
+    assert isinstance(out_all, tuple)
+
+    for degree in (0, 1):
+        out_degree = _run_or_skip(
+            lambda: mp.ops.one_criticalify(
+                slicer,
+                degree=degree,
+                force_resolution=False,
+            )
+        )
+        assert matching_distance(
+            out_all[degree],
+            out_degree,
+            degree=degree,
+            strategy="monte_carlo",
+            mc_nlines=64,
+            mc_seed=4,
+            mc_n_jobs=1,
+        ) == pytest.approx(0.0, abs=1e-10)
+        assert matching_distance(
+            slicer,
+            out_all[degree],
+            degree=degree,
+            strategy="monte_carlo",
+            mc_nlines=64,
+            mc_seed=4,
+            mc_n_jobs=1,
+        ) == pytest.approx(0.0, abs=1e-10)
+
+
 def test_one_criticalify_hilbert_consistency_force_resolution_small(small_slicer):
     _, slicer = small_slicer
     out = _run_or_skip(lambda: mp.ops.one_criticalify(slicer))
