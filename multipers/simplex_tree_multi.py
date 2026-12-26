@@ -611,6 +611,14 @@ def _collapse_edges(
 
     The filtration values are read in place, without the GIL. The tree must not
     be modified by another thread during the call.
+
+    References
+    ----------
+    Alonso, Á. J., Kerber, M., and Pritam, S. (2023). Filtration-Domination in
+    Bifiltered Graphs. ALENEX, pp. 27–38.
+    https://doi.org/10.1137/1.9781611977561.ch3
+    The native implementation extends their approach to arbitrary numbers of
+    parameters and critical grades.
     """
     if num == 0 and not full:
         return self
