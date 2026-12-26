@@ -248,6 +248,13 @@ def _assign_filtration(self, simplex, filtration):
     return self
 
 
+def _assign_filtration_batch(self, vertex_array, filtrations=None):
+    simplices = np.asarray(vertex_array, dtype=np.intc)
+    if simplices.ndim != 2:
+        raise ValueError("vertex_array has to be a 2D array.")
+    return self._assign_filtration_batch(simplices, filtrations)
+
+
 def _flagify(self, dim=2):
     minus_inf = np.asarray([_t_minus_inf(self.dtype)] * self.num_parameters, dtype=self.dtype)
     for simplex, filtration in list(self.get_simplices()):
@@ -703,6 +710,7 @@ def _install_python_api():
         cls.astype = _astype
         cls.insert = _insert_simplex
         cls.assign_filtration = _assign_filtration
+        cls.assign_filtration_batch = _assign_filtration_batch
         cls.insert_batch = _insert_batch
         cls.flagify = _flagify
         cls.__contains__ = _contains
