@@ -103,7 +103,7 @@ For theoretical references:
  - multipers :cite:p:`loiseauxMultipersMultiparameterPersistence2024`
  - mpfree :cite:p:`kerberFastMinimalPresentations2021`
  - function_delaunay :cite:p:`alonsoDelaunayBifiltrationsFunctions2024`
- - filtration_domination :cite:p:`alonsoFiltrationdominationBifilteredGraphs2023`
+ - Filtration-domination edge collapse :cite:p:`alonsoFiltrationdominationBifilteredGraphs2023`
  - Core bifiltration :cite:p:`blaserCoreBifiltration2025`
  - MCbiF :cite:p:`schindlerMCbiFMeasuringTopological2025`
 

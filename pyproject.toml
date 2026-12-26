@@ -18,7 +18,6 @@ dependencies = [
   "matplotlib",
   #`pytest multipers`
   "scikit-learn",
-  "filtration-domination",
   "pot"
 ]
 requires-python = ">=3.10"
@@ -430,6 +429,7 @@ include = [
   "ext/gudhi-devel/src/Multi_persistence/include/gudhi/Slicer.h",
   "ext/gudhi-devel/src/Multi_persistence/include/gudhi/Thread_safe_slicer.h",
   "ext/gudhi-devel/src/Multi_persistence/include/gudhi/euler_signed_measure.h",
+  "ext/gudhi-devel/src/Multi_persistence/include/gudhi/filtration_domination.h",
   "ext/gudhi-devel/src/Multi_persistence/include/gudhi/hilbert_signed_measure.h",
   "ext/gudhi-devel/src/Multi_persistence/include/gudhi/multi_persistence_landscapes.h",
   "ext/gudhi-devel/src/Multi_persistence/include/gudhi/multi_simplex_tree_helpers.h",

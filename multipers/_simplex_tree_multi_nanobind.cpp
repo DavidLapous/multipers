@@ -274,15 +274,19 @@ void bind_simplex_tree_modifiers(Class& cls) {
            nanobind::overload_cast<const std::vector<std::vector<double>>&, bool>(
                &Interface::template coarsen_on_grid<double>),
            self_policy)
-      .def("_clean_filtration_grid_raw", &Interface::clean_filtration_grid, self_policy);
+      .def("_clean_filtration_grid_raw", &Interface::clean_filtration_grid, self_policy)
+      .def("_collapse_edges_raw",
+           &Interface::collapse_edges,
+           "max_passes"_a,
+           "strong"_a,
+           "full"_a,
+           "expand_dimension"_a,
+           "on_pass"_a = nb::none(),
+           self_policy);
 
   cls.def("_get_to_std_state", &Interface::template project_on_line_to_std<double>)
       .def("_get_to_std_linear_projection_state", &Interface::project_on_linear_form_to_std, "linear_form"_a)
-      .def("_unsqueeze_to", &Interface::build_unsqueezed_from)
-      .def("_reconstruct_from_edge_array",
-           &Interface::template build_bifiltration_from_edges<>,
-           "edges"_a,
-           "expand_dimension"_a = 0);
+      .def("_unsqueeze_to", &Interface::build_unsqueezed_from);
 }
 
 template <typename Desc>

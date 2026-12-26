@@ -21,7 +21,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <stdexcept>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <nanobind/nanobind.h>
@@ -39,6 +42,7 @@
 #include <gudhi/Multi_parameter_filtration_value.h>
 #include <gudhi/Multi_filtration/multi_filtration_products.h>
 #include <gudhi/euler_signed_measure.h>
+#include <gudhi/filtration_domination.h>
 
 #include "interface_helpers.h"
 #include "interface_helper_structs.h"
@@ -711,41 +715,78 @@ class Multi_simplex_tree_interface : public Simplex_tree_multi<MultiFiltrationVa
     return {std::move(out)};
   }
 
-  template <typename U = value_type>
-  Multi_simplex_tree_interface build_bifiltration_from_edges(Tensor2D<U> edges, int expansionDimension) const {
-    auto edgeView = edges.view();
-    if (edgeView.shape(1) != 4) {
-      throw std::invalid_argument("Expected edge array with shape (n_edges, 4). Got (" +
-                                  std::to_string(edgeView.shape(0)) + ", " + std::to_string(edgeView.shape(1)) + ").");
+  /* Removes filtration-dominated edges, then replaces the simplices of dimension > 1 by the flag expansion of the
+   * remaining graph. Vertices and remaining edges keep their stored filtration values. All passes share one graph. A
+   * pass that removes nothing is the last one, except that strong passes are then followed by ordinary ones if `full`.
+   * `onPass` is called after each pass but the one that stops the reduction early. Nothing is modified if it throws.
+   *
+   * The passes read the filtration values in place, without the GIL: neither `onPass` nor another thread may modify
+   * this tree during the call. This is not checked. */
+  Multi_simplex_tree_interface& collapse_edges(int maxPasses,
+                                               bool strong,
+                                               bool full,
+                                               int expansionDimension,
+                                               nanobind::object onPass) {
+    static_assert(!Filtration_value::has_negative_cones(), "Edges have to be alive on positive cones.");
+    namespace domination = Gudhi::multi_persistence::detail::filtration_domination;
+    using Gudhi::multi_persistence::Cell_id;
+    // Other storages are nested, or do not store all coordinates.
+    constexpr bool isContiguous =
+        std::is_same_v<typename Filtration_value::Underlying_container, std::vector<value_type>> &&
+        !Filtration_value::Storage_policy::has_an_implicit_axis;
+
+    nanobind::gil_scoped_release release;
+    if (Base::dimension() < 1) return *this;
+    const auto numParam = static_cast<std::size_t>(Base::num_parameters());
+    domination::Lifetimes<value_type> lifetimes(numParam);
+    std::vector<value_type> corners;
+    // No need for `rank_edges`: the vertices of a tree are sorted, and its edges are distinct and without loop.
+    const auto& vertices = std::as_const(*this).root()->members();
+    const auto rank = [&](Vertex_handle v) { return static_cast<Cell_id>(vertices.find(v) - vertices.begin()); };
+    std::vector<std::array<Cell_id, 2>> edges;
+    for (auto sh : Base::dimension_simplex_range(1)) {
+      edges.push_back({rank(Base::self_siblings(sh)->parent()), rank(sh->first)});
+      const Filtration_value& f = Base::get_filtration_value(sh);
+      if (f.num_parameters() != numParam)
+        throw std::runtime_error("An edge does not have the same number of parameters as the simplex tree.");
+      if constexpr (isContiguous) {
+        lifetimes.borrow(std::span(f.get_underlying_container()).first(f.num_generators() * numParam));
+      } else {
+        corners.clear();
+        for (std::size_t g = 0; g < f.num_generators(); ++g)
+          for (std::size_t p = 0; p < numParam; ++p) corners.push_back(f(g, p));
+        lifetimes.copy(corners);
+      }
     }
 
-    Multi_simplex_tree_interface out;
-    out.set_num_parameters(2);
-    out.filtrationGrid_ = get_filtration_grid();
-    {
-      nanobind::gil_scoped_release release;
-      for (auto sh : Base::skeleton_simplex_range(0)) {
-        auto& fil = Base::get_filtration_value(sh);
-        // or better just throw if fil.num_parameters() != 2 ?
-        auto fil2param = fil.num_parameters() == 2 ? fil : fil.copy(2, fil.num_generators());
-        out._insert_single_simplex(Base::simplex_vertex_range(sh), fil2param);
-      }
+    if (edges.size() >= Gudhi::multi_persistence::detail::packed_storage::missing_rank)
+      throw std::overflow_error("Too many edges.");
 
-      std::array<Vertex_handle, 2> edge;
-      Filtration_value fil(2);
-      for (std::size_t i = 0; i < edgeView.shape(0); ++i) {
-        edge[0] = static_cast<Vertex_handle>(edgeView(i, 0));
-        edge[1] = static_cast<Vertex_handle>(edgeView(i, 1));
-        fil(0, 0) = static_cast<value_type>(edgeView(i, 2));
-        fil(0, 1) = static_cast<value_type>(edgeView(i, 3));
-        out._insert_single_simplex(edge, fil);
-      }
+    std::vector<bool> removed(edges.size(), true);
+    for (auto edge : domination::reduce_graph<value_type>(edges, vertices.size(), lifetimes, [&](auto& graph) {
+           for (int pass = 0; pass < maxPasses; ++pass) {
+             if (!graph.remove_dominated_edges(strong)) {
+               if (!strong || !full) break;
+               strong = false;
+             }
+             if (!onPass.is_none()) {
+               nanobind::gil_scoped_acquire acquire;
+               onPass();
+             }
+           }
+         }))
+      removed[edge] = false;
 
-      if (expansionDimension > 0) {
-        out.expansion(expansionDimension);
-      }
+    Base::prune_above_dimension(1);
+    // Edges are in lexicographic order: from the last one, an erasure only shifts remaining edges.
+    for (std::size_t edge = removed.size(); edge-- > 0;) {
+      if (!removed[edge]) continue;
+      const auto low = vertices.nth(edges[edge][0])->first, high = vertices.nth(edges[edge][1])->first;
+      Base::remove_maximal_simplex(Base::find({low, high}));
     }
-    return out;
+    Base::clear_filtration();
+    Base::expansion(expansionDimension);
+    return *this;
   }
 
   template <typename T, typename I>
