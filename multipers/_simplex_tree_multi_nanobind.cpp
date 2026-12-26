@@ -243,6 +243,11 @@ void bind_simplex_tree_modifiers(Class& cls) {
            "vertices"_a,
            "filtration"_a = nb::none(),
            self_policy)
+      .def("_assign_filtration_batch",
+           &Interface::assign_simplex_filtration_batch,
+           "vertex_array"_a,
+           "filtrations"_a.none() = nb::none(),
+           self_policy)
       .def("_normalize_filtrations_raw",
            &Interface::template normalize_filtration_values<Value>,
            "box"_a = nb::none(),

@@ -343,6 +343,49 @@ class Multi_simplex_tree_interface : public Simplex_tree_multi<MultiFiltrationVa
     return *this;
   }
 
+  // Batch version of `assign_simplex_filtration`: the n-th simplex is the n-th column of `vertex_array`
+  // (same layout as `insert_batch`). Every simplex is looked up before anything is assigned, so a missing
+  // simplex leaves the tree unchanged.
+  Multi_simplex_tree_interface& assign_simplex_filtration_batch(Tensor2D_c<Vertex_handle> vertex_array,
+                                                                nanobind::object filtrationValues) {
+    auto v_view = vertex_array.view();
+    // A (0, n) batch holds no vertex rows, hence no simplex.
+    if (v_view.shape(0) == 0) return *this;
+    const std::size_t numSimplices = v_view.shape(1);
+
+    std::vector<Filtration_value> fils;
+    if (filtrationValues.is_none()) {
+      fils.assign(numSimplices, Filtration_value::minus_inf(Base::num_parameters()));
+    }
+    else {
+      fils = detail::_cast_to_filtration_value_array<Filtration_value>(filtrationValues, Base::num_parameters());
+      if (fils.size() != numSimplices)
+        throw std::invalid_argument("Filtration value array has " + std::to_string(fils.size()) +
+                                    " values for " + std::to_string(numSimplices) + " simplices.");
+      for (const auto& f : fils) {
+        if (f.num_parameters() != static_cast<std::size_t>(Base::num_parameters()))
+          throw std::invalid_argument("Filtration values have " + std::to_string(f.num_parameters()) +
+                                      " parameters, but the simplex tree has " +
+                                      std::to_string(Base::num_parameters()) + ".");
+      }
+    }
+
+    {
+      nanobind::gil_scoped_release release;
+      std::vector<Simplex_handle> handles(numSimplices);
+      for (std::size_t i = 0; i < numSimplices; ++i) {
+        handles[i] = Base::find(make_element_range(&v_view(0, i), v_view, false));
+        if (handles[i] == Base::null_simplex())
+          throw std::invalid_argument("Cannot assign a filtration to a simplex that is not in the complex");
+      }
+      for (std::size_t i = 0; i < numSimplices; ++i)
+        Base::assign_filtration(handles[i], fils[i]);
+      Base::clear_filtration();
+    }
+
+    return *this;
+  }
+
   auto get_simplices_of_dimension(int dimension) const {
     if (dimension < 0) throw std::invalid_argument("Dimension cannot be negative.");
 
