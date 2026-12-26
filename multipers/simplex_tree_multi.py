@@ -9,6 +9,7 @@ from warnings import warn
 import gudhi as gd
 import numpy as np
 from gudhi.simplex_tree import SimplexTree as _GudhiSimplexTree
+from tqdm import tqdm
 
 from multipers import _simplex_tree_multi_nanobind as _nb
 from multipers.array_api import api_from_tensor
@@ -574,28 +575,6 @@ def _get_edge_list(self):
     return _get_edge_list_raw[type(self)](self)
 
 
-def _edge_array_to_nested_list(edges):
-    edges = np.asarray(edges)
-    return [((int(e[0]), int(e[1])), (float(e[2]), float(e[3]))) for e in edges]
-
-
-def _edge_list_to_array(edges, dtype):
-    return np.asarray([(e[0][0], e[0][1], e[1][0], e[1][1]) for e in edges], dtype=dtype)
-
-
-def _reconstruct_from_edge_list(self, edges, swap=True, expand_dimension=0):
-    if isinstance(edges, list):
-        edges = _edge_list_to_array(edges, self.dtype)
-    else:
-        edges = np.asarray(edges, dtype=self.dtype)
-    reduced_tree = self._reconstruct_from_edge_array(edges, expand_dimension)
-    if swap:
-        filtration_grid = self.filtration_grid
-        self._copy_from_any(reduced_tree)
-        self.filtration_grid = filtration_grid
-    return self if swap else reduced_tree
-
-
 def _collapse_edges(
     self,
     num=1,
@@ -606,28 +585,52 @@ def _collapse_edges(
     ignore_warning=False,
     auto_clean=True,
 ):
+    """Remove filtration-dominated edges in place, and return ``self``.
+
+    The flag complexes of the graphs before and after have the same persistent
+    homology at every finite grade, for any number of parameters and of critical
+    grades. Simplices of dimension > 1 are ignored, and replaced by the flag
+    expansion of the remaining graph up to ``max_dimension`` (the current
+    dimension if <= 0). The vertices and the remaining edges keep their
+    filtration values as they are stored.
+
+    At most ``num`` passes over the edges are done. ``strong`` passes only
+    remove the edges dominated by the same vertex at every grade, which is
+    faster. ``full`` allows 100 passes, and continues with ordinary ones once a
+    strong pass removes nothing. ``num=-1`` means 100 passes, and ``num=-2``
+    means ``full``. Unused grid values are removed if ``auto_clean``.
+
+    Vertices have to be alive whenever one of their edges is. An edge whose
+    critical grades all have a ``+inf`` coordinate (the maximal value of an
+    integer dtype) is never alive, and is always removed.
+
+    If the tree is squeezed, its coordinates are ordinary grades. This includes
+    the index of an infinite grid value, and ``len(axis)``, which
+    :meth:`grid_squeeze` gives to every value, finite or not, that is greater
+    than the whole axis. Such an edge is only removed if it is dominated.
+
+    The filtration values are read in place, without the GIL. The tree must not
+    be modified by another thread during the call.
+    """
     if num == 0 and not full:
         return self
     if num == -1:
         num = 100
         full = False
-    elif num == -2:
+    elif num == -2 or full:
         num = 100
         full = True
-    assert self.num_parameters == 2
     if self.dimension > 1 and not ignore_warning:
         warn("This method ignores simplices of dimension > 1 !")
     max_dimension = self.dimension if max_dimension <= 0 else max_dimension
-    from multipers.multiparameter_edge_collapse import _collapse_edge_list
-
-    edges = _collapse_edge_list(
-        _edge_array_to_nested_list(self.get_edge_list()),
-        num=num,
-        full=full,
-        strong=strong,
-        progress=progress,
-    )
-    self._reconstruct_from_edge_list(edges, swap=True, expand_dimension=max_dimension)
+    with tqdm(total=num, desc="Removing edges", disable=not progress) as bar:
+        self._collapse_edges_raw(
+            num,
+            bool(strong),
+            bool(full),
+            max_dimension,
+            bar.update if progress else None,
+        )
     if self.is_squeezed and auto_clean:
         self._clean_filtration_grid()
     return self
@@ -717,7 +720,6 @@ def _install_python_api():
         cls.euler_characteristic = _euler_characteristic
         cls.pts_to_indices = _pts_to_indices
         cls.get_edge_list = _get_edge_list
-        cls._reconstruct_from_edge_list = _reconstruct_from_edge_list
         cls.collapse_edges = _collapse_edges
         cls.num_vertices = property(_num_vertices_prop)
         cls.num_simplices = property(_num_simplices_prop)

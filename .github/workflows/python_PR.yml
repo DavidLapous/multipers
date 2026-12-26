@@ -140,8 +140,6 @@ jobs:
         micromamba create -n build python=${{matrix.python-version}} pip wheel 'gudhi>=3.13' 'numpy>=2' pot pytest scikit-learn matplotlib joblib tqdm scipy tbb tbb-devel libboost libboost-devel python-build scikit-build-core llvm-openmp llvm cgal-cpp gmp mpfr eigen cmake c-compiler cxx-compiler clang clangxx ninja nanobind -c conda-forge
         micromamba activate build
 
-        pip install filtration-domination --upgrade
-
     - name: tree
       if: ${{ matrix.os != 'windows-latest' }}
       shell: bash -el {0}
